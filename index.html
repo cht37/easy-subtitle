@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>EZ Subtitle · 字幕工作台</title>
+  <link rel="icon" href="assets/favicon.svg">
+  <meta id="filmSource" name="filmSource" content="assets/frames.webp">
+  <meta id="colorFilm" name="colorFilm" content="assets/color-frames.webp">
+  <link rel="stylesheet" href="assets/type.css">
+  <link rel="stylesheet" href="src/style.css">
+  <link rel="stylesheet" href="src/inspector.css">
+  <link rel="stylesheet" href="src/compact.css">
+</head>
+<body>
+<div id="studio" class="ts-worktop collapsed">
+  <header class="appbar">
+    <button class="brand" data-act="optionsMenu" id="options" aria-label="EZ Subtitle 主菜单" data-tip="EZ Subtitle · 主菜单">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" fill="currentColor"><path d="M1 3H12C17.523 3 22 7.477 22 13V14H14C9.582 14 6 17.582 6 22V23C2.852 20.639 1 16.934 1 13Z"/><path d="M31 29H20C14.477 29 10 24.523 10 19V18H18C22.418 18 26 14.418 26 10V9C29.148 11.361 31 15.066 31 19Z"/></svg><i data-icon="chevron-down"></i>
+    </button>
+    <button class="icon-btn" data-act="projects" id="home" aria-label="项目" data-tip="我的项目"><i data-icon="house"></i></button>
+    <button id="projectName" data-act="projectMenu" data-tip="项目选项"><small id="projectKind">样片</small><span id="fileName"></span><i data-icon="chevron-down"></i></button>
+    <button class="text-btn" data-act="newMenu" id="newProject" data-tip="新建项目  Ctrl N"><i data-icon="plus"></i><span>新建项目</span></button>
+    <div class="flex"></div>
+    <span id="saveState" data-tip="项目自动保存在本机"></span>
+    <button class="icon-btn" data-act="command" id="commandBar" aria-label="搜索命令或字幕" data-tip="搜索命令或字幕  Ctrl K"><i data-icon="search"></i></button>
+    <button class="icon-btn" data-act="demo" id="tryDemo" aria-label="从头体验自动出稿" data-tip="从头体验自动出稿"><i data-icon="history"></i></button>
+    <button class="text-btn" data-act="export" id="exportButton" data-tip="导出字幕  Ctrl E"><i data-icon="upload"></i><span>导出</span></button>
+    <button class="icon-btn" data-act="workspace" id="workspaceButton" data-tip="工作区布局" aria-label="工作区布局"><i data-icon="ellipsis"></i></button>
+    <div id="windowControls" hidden>
+      <button data-act="winMin" aria-label="最小化"><i data-icon="minus"></i></button>
+      <button data-act="winMax" aria-label="最大化"><i data-icon="square"></i></button>
+      <button data-act="winClose" aria-label="关闭"><i data-icon="x"></i></button>
+    </div>
+  </header>
+  <div id="editBar">
+    <button class="text-btn" data-act="import" id="importButton" data-tip="导入素材  Ctrl O"><i data-icon="plus"></i><span>导入素材</span></button>
+    <button class="text-btn" data-act="sideToggle" id="sideToggle" aria-label="展开文稿" data-tip="展开文稿  Ctrl B"><i data-icon="layers"></i><span>文稿</span></button>
+    <div class="bar-sep"></div>
+    <div class="toolset" id="toolset">
+      <button class="text-btn" id="mode" data-act="modeMenu" data-tip="切换编辑工具  V / S / N" aria-label="编辑工具"><i data-icon="cursor"></i><i data-icon="chevron-down"></i></button>
+      <button class="text-btn" id="gridButton" data-act="gridMenu" data-tip="构图与字幕安全线  G" aria-label="构图辅助线"><i data-icon="grid"></i><i data-icon="chevron-down"></i></button>
+      <button class="icon-btn" data-act="add" data-tip="添加字幕  N" aria-label="添加字幕"><i data-icon="type"></i></button>
+      <button class="icon-btn" data-act="split" data-tip="拆分字幕  S" aria-label="拆分字幕"><i data-icon="scissors"></i></button>
+      <button class="icon-btn" data-act="merge" data-tip="合并下一句  M" aria-label="合并下一句"><i data-icon="combine"></i></button>
+      <button class="icon-btn" data-act="timing" data-tip="精调本句时间" aria-label="精调本句时间"><i data-icon="timer"></i></button>
+      <button class="icon-btn" data-act="lock" id="lockButton" data-tip="锁定本句" aria-label="锁定本句"><i data-icon="lock-open"></i></button>
+    </div>
+    <div class="flex"></div>
+    <nav id="rail" aria-label="工作台"></nav>
+    <div class="bar-sep"></div>
+    <button class="text-btn" data-act="ratioMenu" id="ratioButton" aria-label="切换预览画幅" data-tip="画幅预览"><i data-icon="rectangle-horizontal"></i><span>原始</span><i data-icon="chevron-down"></i></button>
+    <button class="icon-btn" id="focusButton" data-act="focus" aria-label="收起时间线" data-tip="收起时间线  T"><i data-icon="panel-bottom"></i></button>
+  </div>
+  <main id="stage">
+    <aside id="inspector" aria-label="文稿与工具面板">
+      <div id="panel" aria-label="工具面板"></div>
+      <div id="activeTools"></div>
+    </aside>
+    <div id="resizeSide" class="resizer" role="separator" aria-orientation="vertical" aria-label="调整文稿宽度"></div>
+    <div id="player">
+      <div id="screen">
+        <div id="frame">
+          <video id="media" src="assets/color.mp4" poster="assets/color.jpg" data-ice-src="assets/iceland.mp4" data-ice-poster="assets/poster.jpg" playsinline preload="auto" aria-label="视频预览"></video>
+          <div id="backdrop" hidden></div>
+          <div id="shade"></div>
+          <div id="guides" aria-hidden="true"></div>
+          <div id="overlayText"></div>
+          <button id="screenButton" data-act="togglePlay" aria-label="点击画面播放或暂停"></button>
+          <div id="flash" hidden></div>
+          <div id="processing" hidden></div>
+        </div>
+      </div>
+      <div id="positionRail" role="slider" tabindex="0" aria-label="当前字幕的垂直位置" aria-orientation="vertical" aria-valuemin="2" aria-valuemax="80" data-tip="拖动调整字幕位置"></div>
+    </div>
+  </main>
+  <section class="transport" aria-label="回放与时间线工具">
+    <div id="timelineTools"></div>
+    <div id="playButtons">
+      <button class="icon-btn" data-act="prevCue" data-tip="上一句  ↑" aria-label="上一句"><i data-icon="rewind"></i></button>
+      <button class="icon-btn" data-act="stepBack" data-tip="后退 0.1 秒  ," aria-label="后退 0.1 秒"><i data-icon="backone"></i></button>
+      <button id="togglePlay" data-act="togglePlay" class="play-btn" data-tip="播放 / 暂停  Space" aria-label="播放"><i data-icon="play"></i></button>
+      <button class="icon-btn" data-act="stepForward" data-tip="前进 0.1 秒  ." aria-label="前进 0.1 秒"><i data-icon="aheadone"></i></button>
+      <button class="icon-btn" data-act="nextCue" data-tip="下一句  ↓" aria-label="下一句"><i data-icon="fast-forward"></i></button>
+    </div>
+    <div class="play-options">
+      <div class="timecode"><button class="plain" id="currentTime" data-act="goto" data-tip="跳转到时间  Ctrl G"></button><span class="slash">/</span><span id="totalTime"></span></div>
+      <button class="text-btn" data-act="speedMenu" data-tip="播放速度" id="speed">1.0×</button>
+      <div class="volume"><button data-act="mute" class="icon-btn" id="mute" aria-label="静音"><i data-icon="volume-2"></i></button><div class="vol-panel"><input class="slider" type="range" min="0" max="100" value="85" id="volume" aria-label="音量"></div></div>
+      <button class="icon-btn" data-act="viewMenu" id="viewButton" aria-label="字幕显示" data-tip="字幕显示"><i data-icon="captions"></i></button>
+      <button class="icon-btn" data-act="fullscreen" id="fullscreen" aria-label="全屏预览" data-tip="全屏预览  F"><i data-icon="maximize"></i></button>
+    </div>
+  </section>
+  <section id="timeline" aria-label="时间线">
+    <div id="resizeTime" class="resizer" role="separator" aria-orientation="horizontal" aria-label="调整时间线高度"></div>
+    <div id="timelineBody">
+      <div id="tracks"></div>
+      <div id="scrollArea" tabindex="0" aria-label="字幕与音频时间轴">
+        <div id="strip">
+          <div id="ruler"></div>
+          <div id="segments"></div>
+          <div id="film"><div id="filmSelection"></div><canvas id="filmCanvas"></canvas></div>
+          <div id="wave"><canvas id="waveCanvas"></canvas></div>
+          <div id="hoverLine" hidden></div>
+          <div id="playhead"><b></b><span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<div id="hoverShot" hidden><canvas width="320" height="180"></canvas><span></span></div>
+<div id="dropShield" hidden><i data-icon="folder-open"></i><strong>松开即可导入</strong><span>支持视频、音频和字幕文件</span></div>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<div id="popover" hidden></div>
+<div id="tip" hidden role="tooltip"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<input type="file" id="fileInput" multiple hidden accept="video/*,audio/*,.srt,.vtt,.ass,.ssa">
+<script src="src/icons.js"></script>
+<script src="src/peaks.js"></script>
+<script src="src/color.js"></script>
+<script src="src/model.js"></script>
+<script src="src/studio.js"></script>
+<script src="src/timeline.js"></script>
+<script src="src/panels.js"></script>
+<script src="src/files.js"></script>
+<script src="src/dialogs.js"></script>
+<script src="src/edit.js"></script>
+<script src="src/scenes.js"></script>
+<script src="src/desktop.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>

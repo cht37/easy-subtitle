@@ -1,0 +1,56 @@
+# EZ Subtitle 技术选型
+
+[产品需求](PRD.md) · [系统与交互设计](DESIGN.md) · [桌面设计稿](../design/README.md)
+
+**首版目标为 Windows 10 / 11 x64。** 用户拖入一部没有配套字幕的影片，软件在本机转写原声、按讲话时间生成字幕，允许校对并导出 UTF-8 SRT。模型准备好后，这条路径可以断网执行。
+
+## 已确定的方向与当前进度
+
+| 范围 | 正式版方案 | 当前仓库 |
+| --- | --- | --- |
+| 桌面端 | Rust + Tauri 2，Windows 使用 WebView2 | [C# / WinForms 宿主](../desktop/Program.cs)和 WebView2 |
+| 界面 | React + TypeScript + Vite | [HTML](../index.html)、[原生 JavaScript 和 CSS](../src/) |
+| 字幕编辑 | 文稿、画面、时间线共享同一份字幕，首要交付格式为 SRT | 已能导入、编辑、调时和导出字幕 |
+| 自动转写 | 首先验证 whisper.cpp 和多语言 Whisper small，保留替换引擎的能力 | 样片使用预置文稿。外部影片的真实识别尚未接入 |
+
+现有代码是可运行的交互原型，也是迁移时的行为对照。当前构建方式见[仓库说明](../README.md)。以下组件用于正式版设计，版本和性能以实际集成结果为准。
+
+## 组件选择
+
+| 职责 | 首选方案 | 选择依据与使用边界 |
+| --- | --- | --- |
+| 窗口与系统集成 | Rust、Tauri 2、NSIS | 管理文件访问、后台进程、取消任务和安装包。Windows 继续使用 [WebView2](https://v2.tauri.app/reference/webview-versions/)，能沿用原型的页面布局和字体。 |
+| 交互与构建 | React、TypeScript、Vite | 文稿、播放器、时间线和导出对话框分组件维护。TypeScript 定义命令与返回数据类型。Node.js 用于开发和构建。 |
+| 状态与绘制 | Zustand、Canvas、虚拟列表 | 按字幕 ID 更新可见行。波形、缩略图和播放头按可见时间范围绘制。逐帧播放位置由播放器驱动，避免整棵 React 组件树逐帧更新。 |
+| 视觉与控件 | Tailwind CSS、Radix UI、Lucide React | 用 CSS 变量统一设计稿中的颜色和尺寸。复用菜单、对话框的键盘行为，字幕轨和调时手柄单独实现。 |
+| 后台任务 | Tokio、Serde、Tauri 命令与通道 | 命令发起一次操作，[通道](https://v2.tauri.app/develop/calling-rust/)持续返回进度和分段结果。视频帧、原始音频和模型权重留在本机处理端。 |
+| 媒体读取 | [ffprobe](https://ffmpeg.org/ffprobe.html)、[FFmpeg](https://ffmpeg.org/ffmpeg.html#Stream-selection) | 探测媒体和音轨，显式选择音轨，按需解码为 16 kHz 单声道 PCM。首轮验证 MP4、H.264、AAC。播放支持和音频解码能力分别检查。 |
+| 语音与静音 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp)、Silero VAD | 首轮验证 CPU 推理和引擎内置的语音活动检测路径。原声按原语种转写。单独引入 ONNX Runtime 的必要性由测试决定。 |
+| 字幕生成 | Rust 时间轴与断句模块 | 保留原片时间，综合停顿、标点、词组和显示长度断句。导出前检查时间合法性，使用编辑后的稿件。 |
+| 本地数据 | SQLite、rusqlite | 保存项目、任务、原始转写片段和编辑稿。一次提交一批稳定结果，失败重试保留已确认的修改。 |
+
+### 为什么选择 Rust 和 Tauri
+
+C# 宿主已能完成窗口管理、保存对话框和 WebView2 通信，直接复用的迁移成本最低。正式版选择 Rust，主要考虑本地进程与缓冲区的生命周期管理，以及后续复用桌面代码的空间。需要付出的成本是重接 Windows 窗口行为、文件交互和构建流程。首版只验收 Windows。
+
+音频解码和模型推理仍由 FFmpeg 与原生推理引擎完成。更换宿主语言不能直接推算整片处理速度。评估时分别记录冷启动、首句出现、整片处理、内存峰值和编辑延迟。
+
+## 识别引擎如何定型
+
+首轮以 [Whisper 多语言 small](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md) 作为基线。标准模型文件约 466 MiB，首次下载前显示空间需求并征得同意。模型与应用分开管理，用户无需手动安装推理环境。CPU 路径优先，CUDA 或 Vulkan 在目标硬件上通过兼容性测试后开放。
+
+| 对照项 | 要验证的问题 |
+| --- | --- |
+| whisper.cpp | 原生分发和纯 CPU 推理是否满足普通电脑的需求。官方将[逐词时间戳](https://github.com/ggml-org/whisper.cpp#word-level-timestamp-experimental)标为实验能力，重点检查长句拆分时的对齐误差。 |
+| [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper) | 用同一批素材对比逐词时间戳、VAD、耗时和内存。若对齐改善明显，再评估 Python 与 CTranslate2 的分发成本。 |
+| 模型和硬件 | 先固定模型、语言、解码参数与硬件比较引擎，再单独改变精度、模型或加速后端。记录实际使用的配置和回退原因。 |
+
+用普通话、英语各至少 10 分钟清晰对白，以及包含背景音乐、长静音、多音轨和重复台词的片段进行对照。再选一部至少 90 分钟的影片检查累积漂移。按[验收标准](PRD.md#首版验收)记录字错率、词错率和 30 句人工标注的起止误差。速度同时记录总耗时与影片时长的比值。已有样片和交互测试只验证界面行为。
+
+## 实施顺序
+
+1. **验证真实识别。** 做通单音轨 MP4 到 SRT 的本地路径，用无配套字幕的影片验证声音来源、断句、静音、时间同步和导出。
+2. **接入桌面工作台。** 用 React 复现关键画板，在 Tauri 中接入选轨、进度、取消、校对和保存。对照[原型测试](../tests/prototype_smoke.py)逐项检查行为。
+3. **验证交付。** 在无开发环境的 Windows 电脑上检查安装、首次模型准备、断网运行、长片资源占用及异常恢复。发布前核对随包二进制、模型、字体和图标的来源及许可。
+
+翻译、字幕压制、批处理与云端识别不作为首版自动出字幕的前置条件。

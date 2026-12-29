@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EZ Subtitle · 桌面设计稿</title>
+  <link rel="icon" href="brand/favicon.svg">
+  <link rel="stylesheet" href="../assets/type.css">
+  <link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<header class="toolbar">
+  <a href="#01" class="home"><img src="brand/mark-coral.svg" width="25" alt="">EZ Subtitle</a>
+  <span class="divider"></span><span class="type">设计稿</span>
+  <nav>
+    <button id="prev" aria-label="上一页" title="上一页">←</button>
+    <select id="jump" aria-label="选择画板"></select>
+    <button id="next" aria-label="下一页" title="下一页">→</button>
+  </nav>
+  <div class="right">
+    <button id="scale">原始大小</button>
+    <a href="EZ-Subtitle-Design.pdf" target="_blank">PDF</a>
+    <a href="brand/index.html" target="_blank">标志</a>
+    <a id="svgFile" href="brand/mark-coral.svg" target="_blank">SVG</a>
+    <a class="open" href="../index.html" target="_blank">打开原型 ↗</a>
+  </div>
+</header>
+<main id="stage">
+<section class="page cover" id="01" data-name="封面">
+  <div class="coverPhoto" role="img" aria-label="摄影样片《光影练习》"></div>
+  <img class="symbol" src="brand/mark-coral.svg" alt="EZ Subtitle 图形标志">
+  <div class="coverTitle"><h1>EZ<br>Subtitle</h1><p>桌面字幕工作台</p></div>
+  <div class="coverBase"><span>视觉识别与界面设计</span><span>Windows &nbsp; / &nbsp; 0.4</span></div>
+</section>
+<section class="page logo" id="02" data-name="图形标志">
+  <div class="folio"><span>02</span><h2>图形标志</h2><small>EZ Subtitle</small></div>
+  <div class="logoGrid">
+    <div class="construction"><div class="geo"><img src="brand/mark-coral.svg" alt="两片相向的弧面"><i></i><i></i></div></div>
+    <div class="logoInfo">
+      <h3>两行字幕之间</h3>
+      <p>将同一块弧面旋转 180°，留出一条水平空隙。两块形状上下呼应，像一句话的原文与译文。</p>
+      <div class="metrics"><div><b>32 × 32</b><span>绘制网格</span></div><div><b>4</b><span>中间留白格数</span></div><div><b>16 px</b><span>最小显示尺寸</span></div></div>
+      <div class="grounds"><figure><img src="brand/mark-coral.svg" alt="珊瑚红"></figure><figure><img src="brand/mark-ink.svg" alt="墨黑"></figure><figure><img src="brand/mark-ivory.svg" alt="暖白"></figure></div>
+      <div class="legend"><span>珊瑚红</span><span>深色单色</span><span>浅色单色</span></div>
+      <div class="actual"><div><img width="64" src="brand/mark-ink.svg" alt="">64</div><div><img width="32" src="brand/mark-ink.svg" alt="">32</div><div><img width="24" src="brand/mark-ink.svg" alt="">24</div><div><img width="16" src="brand/mark-ink.svg" alt="">16</div><span>px</span></div>
+    </div>
+  </div>
+  <div class="pageNote"><span>上下两片保持同色，四周至少留出 4 格净空。</span><span>SVG &nbsp; / &nbsp; PNG &nbsp; / &nbsp; ICO</span></div>
+</section>
+<section class="page palette" id="03" data-name="颜色与字号">
+  <div class="folio"><span>03</span><h2>颜色与字号</h2><small>EZ Subtitle</small></div>
+  <div class="swatches"></div>
+  <div class="typography">
+    <div class="typeSample">
+      <div>00:08.12 <em>/ 00:38.00</em></div>
+      <h3>剩下的，就交给树叶。</h3>
+      <p>The leaves did the rest.</p>
+    </div>
+    <div id="typeRows"></div>
+  </div>
+  <div class="pageNote"><span>珊瑚红指示编辑工具，浅柠黄把选中句、镜头和播放位置连在一起。</span><span>Geist &nbsp; / &nbsp; Noto Sans SC &nbsp; / &nbsp; Geist Mono</span></div>
+</section>
+<section class="page handoff" id="14" data-name="桌面布局与快捷键">
+  <div class="folio"><span>14</span><h2>桌面布局与快捷键</h2><small>EZ Subtitle</small></div>
+  <div class="gridSpec">
+    <div class="layout">
+      <h3>双语文稿</h3>
+      <div class="schema">
+        <div class="schemaApp"><img src="brand/mark-coral.svg" alt="">项目栏 <b>58</b></div>
+        <div>编辑工具 <b>55</b></div>
+        <section><div>文稿<span>530</span></div><div>画面<span>910</span></div></section>
+        <div>回放 <b>67</b></div>
+        <div class="schemaTrack">时间线 <b>203</b><i></i></div>
+      </div>
+      <div class="schemaInfo">1440 × 900 px　·　默认文稿宽度约 37%</div>
+      <p>左右拖动文稿边缘，调整阅读宽度。上下拖动时间线的顶边，给轨道或画面更多空间。</p>
+    </div>
+    <div class="keys"><h3>键盘操作</h3><div id="keyRows"></div></div>
+  </div>
+  <div class="pageNote"><span>按 ? 查看完整快捷键。输入文字时，空格和方向键用于编辑。</span><span>Windows &nbsp; / &nbsp; PC</span></div>
+</section>
+</main>
+<script src="pages.js"></script>
+</body>
+</html>

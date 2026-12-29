@@ -1,0 +1,32 @@
+.work/
+.taste-skill/
+output/playwright/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Build outputs. Regenerate with tools/bundle.mjs and tools/build-windows.ps1.
+/windows/
+/EZ-Subtitle*.html
+/EZ-Subtitle*.zip
+
+# Local iterations and superseded prototype proofs.
+/versions/
+/docs/ez-subtitle-mobile.png
+/assets/font.css
+/assets/OFL.txt
+*.log
+*.user
+*.suo
+.vs/
+.idea/
+
+# Local development and build outputs for the planned React / Tauri app.
+node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+.env
+.env.*
+!.env.example

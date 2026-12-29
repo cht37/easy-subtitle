@@ -1,0 +1,47 @@
+<!doctype html><meta charset="UTF-8">
+<html lang="zh-CN">
+<head><link rel="stylesheet" href="../assets/type.css">
+<style>
+html,body{margin:0;overflow:hidden;width:100%;height:100%;background:#13191d;font-family:"Geist","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:white;font-variant-numeric:tabular-nums}
+.bar{height:64px;position:relative;display:flex;align-items:center;padding:0 26px 0 23px;background:#1b191a}
+.bar:after{content:"";position:absolute;bottom:0;height:1px;left:0;right:0;background:#453e3e}
+#number{color:#f0f991;font-weight:680;font-size:18px;display:flex;gap:6px;align-items:center}
+#number small{font-size:13px;color:#a59997;letter-spacing:.05em}
+#label{display:flex;align-items:center;margin-left:22px}
+#name{font-weight:600;letter-spacing:.01em;font-size:21px}
+#hint{font-size:16px;color:#d6cece;line-height:1.6;margin-left:23px}
+#steps{margin-left:auto;display:flex;gap:5px}
+#steps b{width:25px;height:4px;display:block;border-radius:4px;background:#484144;transition:background-color .22s}
+#steps b.done{background:#9d9d65}#steps b.active{background:#f0f991}
+iframe{display:block;width:100%;height:calc(100% - 64px);border:0;background:#15181d}
+#pointer{position:absolute;top:0;left:0;z-index:100000;pointer-events:none;will-change:transform}
+#pointer>svg{position:relative;top:-3px;left:-3px;filter:drop-shadow(0 2px 3px #0008)}
+#pointer:before{content:"";position:absolute;display:block;width:34px;height:34px;top:-19px;left:-19px;border:2px solid #f0f99112;background:#f0f99119;border-radius:50%}
+#pointer.pulse:after{content:"";position:absolute;display:block;top:-16px;left:-16px;width:28px;height:28px;border:2px solid #f0f991;background:#f0f99143;border-radius:50%;animation:pop .42s ease-out both}
+@keyframes pop{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.9);opacity:0}}
+</style></head>
+<body>
+<div class="bar"><div id="number"><span>01</span><small>/ 06</small></div><div id="label"><span id="name"></span><span id="hint"></span></div><div id="steps"><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+<iframe src="../EZ-Subtitle-PC.html" id="app"></iframe>
+<div id="pointer" style="transform:translate(789px,618px)"><svg width="26" height="30" viewBox="0 0 26 30" fill="#fff" stroke="#0a0d0f" stroke-width="1.8" stroke-linejoin="round"><path d="M2.4 2.4 22 16.1 13.2 17.1 18 25.6 13.3 28 8.9 19 2.4 25Z"/></svg></div>
+<script>
+const label=document.getElementById("label"),pointer=document.getElementById("pointer");
+function step([i,title,hint]){
+ document.querySelector('#number span').textContent=String(i).padStart(2,'0');
+ document.querySelector('#name').textContent=title;
+ document.querySelector('#hint').textContent=hint;
+ document.querySelectorAll('#steps b').forEach((bar,k)=>bar.className=k<i-1?'done':k===i-1?'active':'');
+ label.animate([{opacity:.28,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:215,fill:'forwards'});
+}
+function move([x,y,ms]){
+ pointer.classList.remove('pulse');
+ pointer.style.transition='transform '+ms+'ms cubic-bezier(.25,.05,.22,1)';
+ pointer.style.transform='translate('+x+'px,'+y+'px)';
+}
+function pulse(){
+ pointer.classList.remove('pulse');
+ void pointer.offsetWidth;
+ pointer.classList.add('pulse');
+}
+step([1,'从导入开始','打开 38 秒摄影样片，体验逐段出稿和双语校对。']);
+</script></body></html>
