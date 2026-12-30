@@ -1,5 +1,11 @@
 # EZ Subtitle 桌面运行时
 
+EZ Subtitle 的原创程序代码采用 GNU General Public License 第 3 版（`GPL-3.0-only`）。许可证全文见源码根目录的 [LICENSE](../LICENSE)，桌面安装包和便携版在 `runtime/EZ-Subtitle-LICENSE.txt` 中提供副本。程序按原样提供，不附带担保。
+
+第三方程序、依赖、模型、图标和字体各自适用其原有许可。项目附带的两段演示样片由生成画面和合成旁白制作，演示字幕为预先编写的稿件，详见[素材说明](prototype.md#素材说明)。代码许可不涵盖单独的样片、品牌素材和外部参考图。
+
+## 组件与模型
+
 运行时由 `tools/prepare-runtime.ps1` 从固定版本的官方发布包提取，使用 SHA-256 校验。语音识别和翻译模型分开管理，安装包不含模型。以下信息用于开发验证，正式对外发布前仍需复核对应源码、分发条件和安装包。
 
 - [FFmpeg 8.1.1](https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz) 和 ffprobe 使用 [Gyan Windows essentials](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.1) 的独立程序。保留发行包中的 `ffmpeg-LICENSE.txt`、`ffmpeg-README.txt` 和编译配置（运行 `ffmpeg -buildconf` 查看）。该构建启用 GPL。

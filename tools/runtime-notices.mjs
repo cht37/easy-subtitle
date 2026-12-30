@@ -1,6 +1,6 @@
 // Build from the versions on disk and the two lockfiles. No model or user data.
 import { execFileSync } from "node:child_process"
-import { readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { copyFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -86,5 +86,6 @@ const output = [
   packages.sort().join("\n"),
   ...Array.from(notice, ([contents, id]) => "===== Text " + id + " =====\n\n" + contents),
 ]
+copyFileSync(join(root, "LICENSE"), join(runtime, "EZ-Subtitle-LICENSE.txt"))
 writeFileSync(join(runtime, "THIRD-PARTY-NOTICES.txt"), output.join("\n\n") + "\n")
 console.log("Included notices for " + packages.length + " JavaScript and Rust packages")

@@ -1,74 +1,91 @@
-# EZ Subtitle
+<p align="center">
+  <img src="docs/ez-subtitle-cover.png" width="100%" alt="EZ Subtitle · 在本机制作双语字幕。样片《光影练习》的画面、双语字幕与时间线。">
+</p>
 
-**产品目标**　导入一部影片，自动把对白和旁白转成文字，生成与原片同步的字幕并导出。
+<p align="center">
+  <a href="#快速开始">快速开始</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="#参与开发">参与开发</a>　·　<a href="LICENSE">GPL-3.0</a>
+</p>
 
-[首版产品需求](docs/PRD.md)　·　[需求评审稿 PDF](docs/EZ-Subtitle-PRD.pdf)　·　[技术选型](docs/TECH_STACK.md)　·　[系统与交互设计](docs/DESIGN.md)　·　[桌面设计稿 PDF](design/EZ-Subtitle-Design.pdf)
+**EZ Subtitle** 是一款在 Windows 上运行的本地字幕编辑器。拖入影片，用 Whisper 把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
 
-## Windows 工作台 0.3.0
+影片、声音和文稿留在本机。首次识别或翻译时，应用会列出缺少的模型、下载来源和所需空间，等你确认后再下载。模型准备好后可以离线工作。
 
-[Rust 与 Tauri 2 宿主](src-tauri/)和 [React 工作台](app/)已接入本地语音识别和中日双向翻译。拖入一部没有字幕的影片，单音轨自动出稿，多音轨可试听和选择。双击改字，按 R 回听，拖动时间线边界调时，按 Ctrl+E 保存同名 UTF-8 SRT。模型准备好后可离线使用。
+## 快速开始
 
-- **直接运行**　打开 `release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe`，或运行 `release\EZ-Subtitle-0.3.0-x64-setup.exe`。复制到其他电脑时需完整解压便携 ZIP。构建产物由 Git 忽略。
-- **工作区**　可指定[项目数据目录](docs/STUDIO.md#数据和处理路径)。转写音频、预览、下载和导出暂存文件位于工作区的 `temp` 子目录，模型保存在 `models`。
-- **影片对白**　有耳语、环境噪声或多人对话时，优先试「影片精识」和 Whisper large-v3。已装 small 也可选「对白增强」。两种模式优先使用独显。不同影片各用一种语言时选「自动检测」，同一音轨交替说多种语言时选「多语种」。[识别方式和实测](docs/RECOGNITION.md)
-- **首次准备**　Windows 10 / 11 x64 需要 WebView2。应用会先征求下载同意。small 和 Silero VAD 合计约 466 MiB，large-v3 和 Silero VAD 合计约 2.88 GiB。已校验的文件会复用。影片、原声和文稿留在本机。样片使用预置双语文稿，可随时打开。
-- **日语和翻译**　原声语种支持自动检测或手动指定「日语」。出稿或导入字幕后，点「翻译」选日译中或中译日。首次使用机器翻译会单独征求同意，下载 [Hy-MT2-1.8B Q4_K_M](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) 约 1.06 GiB。可补译、重译单句或导入已有译文。支持仅原文、仅译文和双语两种排列顺序。
-- **校对中文**　按 Ctrl+K 搜索「简繁」，预览简体中文、台湾繁体或香港繁体转换。按 Ctrl+Z 可整批撤销。锁定的句子保持原样。
-- **重试与浏览**　未手改的识别任务取消后，换语种重试沿用同一项目。已生成的部分可从「历史稿」找回。播放中可以独立滚动时间轴和文稿，点「回到播放头」或文稿定位按钮恢复跟随。
-- **从源码构建**　准备 Node.js、Rust MSVC、Visual Studio C++ 工具及 Windows SDK，执行 `npm ci` 和 `npm run desktop`。执行 `npm run release` 生成安装包、便携目录、ZIP 与 SHA-256 清单。
+### 先试一段 38 秒的样片
 
-[工作台使用、架构及验证记录](docs/STUDIO.md) · [运行组件来源与许可](docs/THIRD_PARTY.md)
+克隆仓库后，用浏览器打开根目录的 [`home.html`](home.html)。拖动播放头，切换「原文」「双语」「译文」，还可以下载[样片的双语 SRT](assets/color.srt)。整个过程无需安装程序或下载模型。
 
-![新 Windows 桌面工作台](docs/ez-studio-windows.png)
+在桌面浏览器中点「试用编辑器」，会打开[交互原型](index.html)。找到第 3 句「剩下的，就交给树叶。」，按 <kbd>R</kbd> 回听，双击改字，拖动黄色片段的边缘调时。样片使用预先编写的中英字幕，自动转写和机器翻译需要 Windows 桌面版。
 
-## 保留的交互原型
+### 在 Windows 上处理自己的影片
 
-原有 C#、WebView2 与原生 JavaScript 原型作为设计对照保留。以下入口与构建说明仅针对原型。
+桌面版支持 **Windows 10 / 11 x64**，需要 WebView2。若已有安装包，安装后即可打开。使用便携版时，请完整解压 ZIP，保留主程序旁的 `runtime` 目录。
 
-克隆仓库后可在本地打开 [编辑器](index.html)、[14 页设计稿](design/index.html)和 [Logo 图册](design/brand/index.html)。在 GitHub 上可直接查看[画板目录](design/README.md)和[51 秒录屏](docs/ez-subtitle-tour.mp4)。
-
-![剪辑台，画面下方提供播放、缩放、字幕、镜头和波形](docs/ez-subtitle-preview.png)
-
-### 原型体验
-
-- **Windows 桌面版**　如果已有构建产物，直接打开 `windows\EZ Subtitle.exe`。移动到其他电脑时请完整解压 `EZ-Subtitle-Windows-x64.zip`。目标为 Windows 10 / 11 x64、.NET Framework 4.8 和 Edge WebView2 Runtime。本地构建未签名。
-- **离线浏览版**　使用桌面 Chrome 或 Edge 打开 [index.html](index.html)，无需启动服务器。可复制单文件构建产物 `EZ-Subtitle-PC.html` 到其他电脑。
-- **样片**　第一次打开会停在《光影练习》第 3 句。按空格播放或双击字幕改字。点「导入素材 → 从头体验自动出稿」可从第 1 句重新体验，原稿会保留在项目列表中。
-- **本地素材**　一起拖入同名视频和 SRT、VTT、ASS 或 SSA，也可单独打开媒体或字幕。按 Ctrl+N 新建空稿或粘贴文稿。Ctrl+E 导出 SRT、WebVTT、ASS 或 TXT。
-
-**原型能力**　样片的转录、术语建议和机器翻译采用预置结果。外部音视频支持实际播放、手动制轴、字幕编辑、导入译文和导出文件。尚未接入识别或翻译模型，也不渲染带字幕视频。文字项目保存在本机，外部素材重启后需要重新关联。Windows 和浏览版各自保存工作记录。
-
-![打开文稿后，逐句缩略图位于画面左侧](docs/ez-subtitle-transcript.png)
-
-## 设计与调研
-
-- [设计交付说明](design/README.md) · [PDF](design/EZ-Subtitle-Design.pdf) · [可编辑 SVG](design/source/) · [PNG 画板](design/screens/)
-- [操作、快捷键和已知限制](docs/prototype.md) · [13 张参考图](docs/visual-references.html) · [设计取舍](docs/design-references.md)
-- [VideoCaptioner 与 auto-subtitle 的工作流分析](docs/workflow-analysis.md)
-
-## 原型本地构建
-
-`index.html`、`src/` 和 `assets/` 是可直接运行的前端源码，`desktop/` 是 Windows 的 WebView2 宿主。生成的安装目录、单文件网页和 zip 归档由 Git 忽略。主程序无需 npm 安装。
+从源码启动前，请准备 Node.js 24、Rust stable MSVC、Visual Studio C++ 工具和 Windows SDK。在仓库根目录打开 PowerShell，运行以下命令。
 
 ```powershell
-node tools/bundle.mjs
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\build-windows.ps1
+npm.cmd ci
+npm.cmd run desktop
 ```
 
-Windows 脚本在本地 .NET Framework C# 编译器上构建，第一次会从 NuGet 获取固定版本的 Microsoft.Web.WebView2，并检查包的 SHA-256。使用 `-SkipBundle` 可以复用已有的单文件原型。
+首次构建会下载并校验运行组件。语音识别和翻译模型由应用按需管理，可在设置中更改[项目数据目录](docs/STUDIO.md#数据和处理路径)。
 
-## 原型测试与重建设计稿
+![Windows 工作台，文稿、画面、镜头和波形同步定位到第三句](docs/ez-studio-windows.png)
 
-下列脚本需要 Python 3、Playwright 和 Chrome。生成 PDF 还需 pypdf，安装 Poppler 后会额外渲染校样。录屏需要 FFmpeg。
+## 从原声到双语字幕
 
-```powershell
-python tools/make_icon.py
-node tools/bundle.mjs
-python tests/prototype_smoke.py EZ-Subtitle-PC.html
-python tools/render_design.py --svg
-python tools/print_design.py
-python tools/record_tour.py
-python tools/package_design.py
+1. **选音轨。** 拖入影片。单音轨自动开始，多音轨可先试听，选对白最清楚的一轨。已有字幕也可以直接导入。
+2. **校对时间和文字。** 单击一句定位，按 <kbd>R</kbd> 回听、<kbd>L</kbd> 循环。播放中可独立翻看文稿和时间线，点「回到播放头」恢复跟随。
+3. **补上译文。** 内置[中文和日语双向翻译](docs/ez-studio-translation.png)，可单句重译或只补空白行。其他语言可以导入带时间码的 SRT 或 VTT 译稿。按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索「简繁」可预览中文字形转换。
+4. **保存字幕。** 按 <kbd>Ctrl</kbd> + <kbd>E</kbd> [预览导出内容](docs/ez-studio-export.png)，选择原文、译文或双语的上下顺序。默认保存同名 UTF-8 SRT，也支持 WebVTT、基础 ASS 和 TXT。导出生成独立文件，原片保持不变。
+
+### 识别模式怎么选
+
+| 场景 | 推荐模式 | 模型 | 首次下载 |
+| --- | --- | --- | ---: |
+| 轻声、气声、背景嘈杂或多人对白 | 影片精识 | Whisper large-v3 | 约 2.88 GiB |
+| 先出一版快稿，或已经装了 small | 对白增强 | Whisper small | 约 466 MiB |
+
+两个模式优先用独显，没有可用独显时使用 CPU。表中大小包含共用的 Silero VAD 人声检测模型。中日翻译另需约 1.06 GiB 的 Hy-MT2 模型。
+
+- **不同影片的原声各不相同**，选择「自动检测」。如果片头对白很短，直接指定已知语种通常更稳。
+- **同一音轨交替使用多种语言**，选择「多语种」，程序会在停顿处分段判断。同一句内切换语种，或几个人同时开口时，仍要回听确认。
+- **想换模型重试**，取消后尚未手改的识别稿可以在原项目重试，已生成的部分会保存在「历史稿」。已完成或手改过的稿件会另建项目，保留原稿。
+
+在 RTX 5070 Ti 上处理同一段 122 秒的英语朗读和耳语录音，「对白增强」平均用时 **4.28 秒**，「影片精识」为 **9.70 秒**。两组均包含加载模型和写出 SRT 的时间。影片的对白密度和硬件会影响实际耗时，详见[速度、漏段与词错率实测](docs/RECOGNITION.md)。
+
+## 参与开发
+
+[`app/`](app/) 是 React 与 TypeScript 工作台，[`src-tauri/`](src-tauri/) 是 Rust 与 Tauri 2 桌面宿主。[语音识别](tools/speech/)和[中日翻译](tools/translation/)各自在本机进程中运行。
+
+**在 Mac 上继续前端开发**，可在仓库根目录运行以下命令，按终端提示打开 Vite 的本地地址。浏览器预览支持样片、文稿编辑、译文导入和导出。当前没有 macOS 桌面安装包，原生识别、翻译和打包流程仍依赖 Windows。
+
+```sh
+npm ci
+npm run dev
 ```
 
-C# 原型支持 `--verify` 自检，用独立临时工作区验证播放、文稿切换、文件输出和窗口状态，结果位于 `output/playwright/native.log`。工具默认不修改个人工作记录。
+| 开发任务 | 在仓库根目录运行 |
+| --- | --- |
+| 前端类型检查与单元测试 | `npm run check` 和 `npm test` |
+| 准备 Windows 运行组件 | `npm.cmd run runtime` |
+| Rust 测试（准备好运行组件后） | `cargo test --locked --manifest-path src-tauri/Cargo.toml --features cli` |
+| 生成 Windows NSIS 安装包 | `npm.cmd run package` |
+| 生成安装包、便携目录、ZIP 和 SHA-256 清单 | `npm.cmd run release`，产物位于 `release/` |
+
+更多细节见[构建步骤](docs/STUDIO.md#构建)和[回归验证](docs/STUDIO.md#回归验证)。反馈识别问题时，请注明原声语种、所选模式、实际使用的设备和漏句时间点，无需上传整部影片。
+
+<details>
+<summary>产品文档、原型与设计稿</summary>
+
+- [首版产品需求](docs/PRD.md) · [评审稿 PDF](docs/EZ-Subtitle-PRD.pdf) · [技术选型](docs/TECH_STACK.md) · [系统与交互设计](docs/DESIGN.md)
+- [设计交付说明](design/README.md) · [14 页设计稿](design/index.html) · [PDF](design/EZ-Subtitle-Design.pdf) · [SVG](design/source/) · [PNG](design/screens/) · [标志图册](design/brand/index.html)
+- [交互原型使用与构建](docs/prototype.md) · [原型录屏](docs/ez-subtitle-tour.mp4) · [文稿视图](docs/ez-subtitle-transcript.png)
+- [视觉参考](docs/visual-references.html) · [设计取舍](docs/design-references.md) · [同类工具工作流分析](docs/workflow-analysis.md)
+
+</details>
+
+## 许可
+
+原创程序代码采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）。第三方组件、模型和字体依各自许可使用。独立样片、品牌素材和外部参考图不在代码许可范围内，详见[第三方声明](docs/THIRD_PARTY.md)和[样片来源](docs/prototype.md#素材说明)。

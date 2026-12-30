@@ -48,6 +48,33 @@
 - ASS / SSA 导入提取台词和时间，忽略复杂动画和特效。ASS 导出记录基础字体、颜色和位置，播放器的实际排版可能有差别。画幅用于检查取景，不裁剪源视频。SRT 与 WebVTT 主要保留文字和时间，TXT 为纯文稿。
 - 自动保存受本机可用存储限制。撤销记录只在当前会话中保留。工作区内移除项目需要确认，无法撤销，原媒体文件保留。
 
+## 原型本地构建
+
+以下命令从仓库根目录运行。原型由 `index.html`、`src/` 和 `assets/` 组成，`desktop/` 是原型的 C# 与 WebView2 宿主。桌面 Chrome 或 Edge 可直接打开 `index.html`。如需单文件网页或 Windows 原型，请运行以下命令。
+
+```powershell
+node tools/bundle.mjs
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\build-windows.ps1
+```
+
+Windows 脚本使用本地 .NET Framework C# 编译器，第一次会从 NuGet 获取固定版本的 Microsoft.Web.WebView2 并校验 SHA-256。使用 `-SkipBundle` 可复用已有的单文件网页 `EZ-Subtitle-PC.html`。Windows 10 / 11 x64 需要 .NET Framework 4.8 和 Edge WebView2 Runtime。运行 `windows\EZ Subtitle.exe` 时请保留同层文件，跨电脑复制时请完整解压 `EZ-Subtitle-Windows-x64.zip`。本地构建未经签名，构建产物由 Git 忽略。
+
+## 原型测试与重建设计稿
+
+下列脚本需要 Python 3、Playwright 和 Chrome。生成 PDF 还需 pypdf，安装 Poppler 后会额外渲染校样。录屏需要 FFmpeg。
+
+```powershell
+python tools/make_icon.py
+node tools/bundle.mjs
+python tests/prototype_smoke.py EZ-Subtitle-PC.html
+python tools/render_design.py --svg
+python tools/print_design.py
+python tools/record_tour.py
+python tools/package_design.py
+```
+
+C# 原型支持 `--verify` 自检，用独立临时工作区验证播放、文稿切换、文件输出和窗口状态，结果位于 `output/playwright/native.log`。工具默认不修改个人工作记录。
+
 ## 素材说明
 
 两份 38 秒摄影样片均由五张生成画面剪辑，英文旁白由 Sound 合成，波形来自对应的音轨。录屏顶部的六段说明和指针用于演示，未占用编辑器的工作空间。录屏只在实际播放和回听时配入样片原声。

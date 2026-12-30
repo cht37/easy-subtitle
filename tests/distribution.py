@@ -53,6 +53,7 @@ def unpack_archive(work):
     assert "speech/ez-speech-worker.exe" in sources
     assert "speech/vulkan/ggml-vulkan.dll" in sources
     assert "nlohmann-json-LICENSE.txt" in sources
+    assert digest(sources["EZ-Subtitle-LICENSE.txt"]) == digest(ROOT / "LICENSE")
     assert not any("server" in name or "rpc" in name for name in sources)
     entries = {f"runtime/{name}": path for name, path in sources.items()}
     entries[EXE] = PORTABLE / EXE
