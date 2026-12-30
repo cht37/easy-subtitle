@@ -18,7 +18,7 @@ struct Word {
     before: Option<Span>,
 }
 
-fn cjk(ch: char) -> bool {
+pub(crate) fn cjk(ch: char) -> bool {
     matches!(ch, '\u{3000}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff01}'..='\u{ff9f}')
 }
 
@@ -515,9 +515,17 @@ fn shared_prefix(tail: &[Word], incoming: &[Word], boundary: u64) -> Option<usiz
 pub struct Aligner {
     tail: Vec<Word>,
     last_end: u64,
+    dialogue: bool,
 }
 
 impl Aligner {
+    pub(crate) fn new(dialogue: bool) -> Self {
+        Self {
+            dialogue,
+            ..Self::default()
+        }
+    }
+
     pub fn compose(
         &mut self,
         segments: &[Segment],
@@ -528,6 +536,19 @@ impl Aligner {
         if voice.is_empty() || owned.end <= owned.start {
             return vec![];
         }
+        // An edge token inside a short, uninterrupted acoustic span may
+        // have a poor time estimate. Use the same tolerance as assign_gaps
+        // there. Never extend that extra tolerance across a real pause.
+        let snap = |time: u64, edge: u64, span: Span| {
+            let delta = time.abs_diff(edge);
+            delta < 950
+                || (self.dialogue
+                    && span.start < time
+                    && time < span.end
+                    && span.end - span.start <= 6000
+                    && delta <= 1300)
+        };
+        let final_voice = *voice.last().unwrap();
         let mut items = words(segments);
         items.retain(|w| {
             center(w) < owned.end
@@ -589,7 +610,7 @@ impl Aligner {
             let mut end = last.end;
             if let Some(gap) = first.before {
                 start = gap.end;
-            } else if previous.is_none() && start.abs_diff(voice[0].start) < 950 {
+            } else if previous.is_none() && snap(start, voice[0].start, voice[0]) {
                 start = voice[0].start;
             }
             if let Some(next) = remaining.first() {
@@ -598,8 +619,8 @@ impl Aligner {
                 } else {
                     end = end.min(next.start)
                 }
-            } else if end.abs_diff(voice.last().unwrap().end) < 950 {
-                end = voice.last().unwrap().end;
+            } else if snap(end, final_voice.end, final_voice) {
+                end = final_voice.end;
             }
             start = start
                 .max(owned.start)
@@ -729,6 +750,48 @@ mod tests {
             ],
         );
         assert_eq!(boundary(&items, 0, 13100), 1);
+    }
+
+    #[test]
+    fn isolated_dialogue_keeps_an_audible_tail_with_early_token_timing() {
+        let raw = segment(&[(610, 1310, " The"), (1310, 2720, " answer.")]);
+        let window = Span {
+            start: 0,
+            end: 5000,
+        };
+        let end_at = |end, enhanced| {
+            Aligner::new(enhanced).compose(
+                std::slice::from_ref(&raw),
+                &[Span { start: 540, end }],
+                window,
+                false,
+            )[0]
+            .end_ms
+        };
+        assert_eq!(end_at(3670, false), 2720);
+        assert_eq!(end_at(3670, true), 3670);
+        assert_eq!(end_at(3840, true), 3840);
+        assert_eq!(end_at(4500, true), 2720);
+        let with_pause = |start| {
+            Aligner::new(true)
+                .compose(
+                    std::slice::from_ref(&raw),
+                    &[
+                        Span {
+                            start: 540,
+                            end: 1800,
+                        },
+                        Span { start, end: 3670 },
+                    ],
+                    window,
+                    false,
+                )
+                .last()
+                .unwrap()
+                .end_ms
+        };
+        assert_eq!(with_pause(2260), 3670);
+        assert_eq!(with_pause(2840), 2720);
     }
 
     #[test]

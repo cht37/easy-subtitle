@@ -237,6 +237,7 @@ pub async fn save_export(
         &content,
         options.format,
         replace,
+        &studio.temp,
     )?;
     *studio.last_export.lock().unwrap() = Some(path.clone());
     Ok(Some(path))

@@ -1,10 +1,10 @@
-# EZ Subtitle 0.2.0 本机字幕工作台
+# EZ Subtitle 0.3.0 本机字幕工作台
 
 [产品需求](PRD.md) · [交互设计](DESIGN.md) · [技术架构](TECH_STACK.md) · [运行组件与许可](THIRD_PARTY.md)
 
 ## 从原片到字幕
 
-1. Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-0.2.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-0.2.0-x64-setup.exe` 安装到当前账户。
+1. Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-0.3.0-x64-setup.exe` 安装到当前账户。
 2. 直接拖入影片或点击「选择影片」。首轮推荐 H.264 画面、AAC 音轨的 MP4。只有一条音轨时会自动开始。多音轨可先试听 12 秒，拖动滑块可跳过片头。
 3. 首次使用前，应用会列出缺失的本机模型和所需空间。点「同意并下载」后，仅请求缺失或校验失败的模型文件。准备完成会接续当前影片。点「暂不下载」可以保留项目，稍后再识别。
 4. 左侧会逐段显示字幕。空格播放，单击一句定位，R 回听，L 循环。双击改字，点击起止时间精调。可直接拖动选中片段的边缘，按住 Alt 暂停吸附，Esc 放弃拖动。
@@ -13,6 +13,20 @@
 应用需要 WebView2 Runtime。构建产物没有代码签名，未在全新 Windows 10 电脑上验证安装。使用便携版时请先完整解压 ZIP。构建产物、模型、临时目录和个人稿件均不入库。
 
 ![本机工作台内置样片与文稿](ez-studio-windows.png)
+
+### 选择原声和识别模式
+
+导入前在首页选择。打开已有稿件后点「识别」可更换音轨、语种和模型。重新识别会另建稿件，保留原文和手工校对。
+
+| 模式 | 模型与设备 | 适用场景 |
+|---|---|---|
+| 影片精识 | Whisper large-v3，独显优先 | 对白有背景声、轻声或多人轮流说话，优先考虑准确性 |
+| 对白增强 | Whisper small，独显优先 | 已有 small，想先快速听一遍轻声对白 |
+| 基础识别 | Whisper small，CPU | 清晰独白，或需要沿用原来的识别方式 |
+
+每部片各有一种主要语言时用「自动检测」。已知语种可以直接指定，尤其是片头很短或语种容易混淆时。同一音轨出现多种语言时选「多语种」，程序会在停顿处分段检测。两人同时讲话、对白过短或没有明显停顿时仍可能漏字、听错或混淆语种。详见[对比结果和复现命令](RECOGNITION.md)。
+
+首次启动且没有保存过模式时，程序会优先选择已校验完毕的 large-v3 和 Silero VAD，其余情况使用 small。手动选择会记在这台电脑上。各模式共用同一份人声检测模型。程序不会主动下载大模型。
 
 ### 日语原声与中日翻译
 
@@ -40,19 +54,24 @@
 
 ## 数据和处理路径
 
-默认目录为 `%LOCALAPPDATA%\com.ezsubtitle.studio`。项目保存在 `studio.sqlite3`，模型保存在 `models\`。可在启动前通过绝对路径 `EZ_SUBTITLE_DATA_DIR` 和 `EZ_MODEL_DIR` 分别指定项目目录和模型目录。移动项目数据前请先退出程序。每个工作区同时只允许一个窗口写入。
+桌面版、安装版和 CLI 使用同一个[工作区](../src-tauri/src/workspace.rs)。默认位置为 `%LOCALAPPDATA%\com.ezsubtitle.studio`。工作区中的 `studio.sqlite3` 保存文稿和任务，`models\` 保存已通过校验的模型，`temp\` 保存下载分片、转写音频、识别结果、预览和导出暂存文件。WebView2 的浏览数据也随工作区存放。每个工作区同时只允许一个窗口写入。
+
+要把工作区设在项目所在的磁盘，先关闭应用并创建目标目录，例如 `D:\Projects\easy-subtitle\.work\studio`。如有旧项目，先备份并复制已有的数据库及其同名辅助文件、`models\` 到新目录。将目标目录的绝对路径单独写入 `%LOCALAPPDATA%\com.ezsubtitle.studio\workspace.txt`，使用 UTF-8，不加引号。此文件只保存路径。应用不会自动移动或删除旧文件。配置的目录无法访问时程序会提示检查磁盘和路径，避免改用其他位置。
+
+也可在启动前用绝对路径 `EZ_SUBTITLE_DATA_DIR` 覆盖工作区，`EZ_MODEL_DIR` 和 `EZ_TEMP_DIR` 分别覆盖模型目录和临时目录。应用只调整当前进程和子进程的临时目录，Windows 全局设置不变。建议将这三个目录放在同一磁盘。正常退出后可清理 `temp\`，请保留数据库和模型。
 
 | 模块 | 实际行为 |
 | --- | --- |
 | [媒体读取](../src-tauri/src/media.rs) | ffprobe 获取媒体时长和容器流号，FFmpeg 校验首帧。按所选音轨流式解码为 16 kHz 单声道 PCM，按原片起点补足延迟与静音。 |
-| [本机模型](../src-tauri/src/models.rs) | 固定多语言 Whisper small 与 Silero VAD 6.2.0 版本，合计 488,487,065 字节。下载到临时文件并确认长度和 SHA-256 后就位。识别时不会自动请求网络或切换到云端。 |
+| [本机模型](../src-tauri/src/models.rs) | small 加 Silero VAD 6.2.0 合计 488,487,065 字节，large-v3 加 Silero VAD 合计 3,095,918,581 字节。只下载所选模式需要的文件，确认长度和 SHA-256 后就位。 |
 | [翻译任务](../src-tauri/src/translation.rs) | Rust 从当前项目版本读出候选句，验证独立的翻译模型文件（1,133,080,448 字节），启动一个[本机工作进程](../tools/translation/worker.cpp)。通过有长度限制的 UTF-8 管道逐句推理，同一任务内复用相同台词的译文。无 HTTP 服务，不将台词写入命令行。原文和译文按字幕 ID 配对，保存复用 SQLite 编辑事务和撤销历史。 |
 | [翻译侧栏](../app/TranslationPanel.tsx) | 通过 Tauri 通道显示进度，忽略文稿版本不一致的结果。只对新生成的中文译文应用本地 OpenCC 字典。已有译文、锁定句和手动导入的文字保持原样。 |
-| [推理](../src-tauri/src/engine.rs) | 使用随包的 whisper.cpp b5907 CPU 进程。按 28 秒窗口处理 PCM。临时副本上根据局部峰值平滑提升低音量片段，保留采样位置。先检查人声，优先从停顿切块。连续说话时在交界两侧各保留 1.8 秒上下文。独立获取 VAD 时间，避免把去除静音后的相对时间当成原片时间。 |
+| [对白检测](../src-tauri/src/dialogue.rs) | 在原片时钟上按 28 秒处理音频。增强模式并行检测整句与轻声短句。参照放大前的声音能量和底噪寻找停顿，对仍有持续声音的长空档单独复查。仅在已知布局的多声道音轨突出中置，保留左右及环绕声中的人声。播放和原文件不受影响。 |
+| [推理](../src-tauri/src/engine.rs) | 基础识别用 whisper.cpp b5907 CPU 命令行。另两种模式通过匿名管道调用[独立进程](../tools/speech/worker.cpp)，一部影片只加载一次语音模型。优先使用支持 Vulkan 且显存足够的独显。显卡处理失败时在新的 CPU 进程重试当前段。优先在停顿处切分，连续对白在交界两侧各保留 1.8 秒上下文。 |
 | [断句](../src-tauri/src/alignment.rs) | 使用整数毫秒和左闭右开区间。结合原声停顿、词级时间、标点和词组确定边界。缺少词级依据时保留原段回听。仅在人工加入的重叠区按时间与文本去重。 |
 | [项目存储](../src-tauri/src/store.rs) | SQLite 事务按批保存项目、任务、原始片段及可编辑字幕。过期任务不能写入。编辑按版本提交，后续批次跳过与已存在字幕重叠的区间。拆句、合并保留来源。 |
 | [工作台](../app/) | React、TypeScript、Zustand、Radix UI、Tailwind CSS 和 Lucide。播放时钟单独驱动画面、读数和播放头。文稿按可见行渲染。时间线按视口绘制刻度、波形和缩略图，密集字幕切换为 Canvas。 |
-| [交付](../src-tauri/src/subtitles.rs) | 导出检查版本、非空正文、正时长、顺序、重叠和片长。按显示顺序编号。先在目标目录写入并同步临时文件，再保存到确认的路径。 |
+| [交付](../src-tauri/src/subtitles.rs) | 导出检查版本、非空正文、正时长、顺序、重叠和片长。按显示顺序编号。先在工作区的临时目录写入并同步，再交付到确认的路径。同盘用原子重命名，覆盖前需要确认。跨盘只创建新文件，以免在目标磁盘另建暂存文件或损坏已有字幕。 |
 
 原片只保存路径。移动原片会影响预览和重新识别，已保存的字幕仍可打开和导出。临时推理音频在任务结束或取消时清理。多音轨预览、试听音频和缩略图在窗口关闭时清理。普通话原始结果可能混用简繁体，可在校对时统一。自动检测依赖首个有效语音片段，混合语言、背景音乐、口音和重叠说话建议抽查。部分格式可解码但 WebView2 无法直接播放，届时仍可校对和导出。
 
@@ -83,9 +102,10 @@ $target = (cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --forma
 $cli = Join-Path $target 'debug\ez-transcribe.exe'
 & $cli '.\影片.mp4' --probe
 & $cli '.\影片.mp4' --language auto --output '.\影片.srt'
+& $cli '.\影片.mp4' --mode film --language multi --output '.\多语种.srt'
 ```
 
-多音轨须指定 `--track` 并使用探测结果中的容器流号。可指定 `--language ja`、`--language zh` 或 `--language en`。CLI 使用同一引擎与 SRT 写入模块，默认不覆盖文件，不会自行下载模型。可通过 `EZ_RUNTIME_DIR` 指定 CLI 的独立运行组件目录。
+多音轨须指定 `--track` 并使用探测结果中的容器流号。可指定 `--language ja`、`--language zh` 或 `--language en`。命令行默认使用 `--mode fast`，还可选 `dialogue` 或 `film`。设置进程环境变量 `EZ_SUBTITLE_CPU_ONLY=1` 可禁用语音识别的显卡加速。CLI 使用同一引擎与 SRT 写入模块，默认不覆盖文件，不会自行下载模型。可通过 `EZ_RUNTIME_DIR` 指定 CLI 的独立运行组件目录。
 
 ## 回归验证
 
@@ -103,8 +123,10 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features cli,c
 python tests/studio_smoke.py
 python tests/translation_session.py
 python tests/acceptance.py --player
-$exe = '.\release\EZ-Subtitle-0.2.0-Windows-x64\EZ Subtitle.exe'
+$exe = '.\release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe'
 python tests/desktop_smoke.py --exe $exe
+python tests/desktop_film.py --exe $exe
+python tests/speech_recovery.py --cli $cli
 python tests/translation_worker.py
 python tests/desktop_translation.py --exe $exe
 python tests/distribution.py
@@ -117,7 +139,17 @@ python tests/desktop_long.py .work/long-studio --exe $exe
 
 [发行包测试](../tests/distribution.py)会比对 SHA-256 清单，核对完整 ZIP 内容并在临时中文路径解压。加 `--desktop` 直接从解压目录运行桌面回归。加 `--seven-zip 'C:\Program Files\7-Zip\7z.exe'` 可调用支持 NSIS 的 7-Zip 解包核对安装文件，不执行系统安装。
 
-[翻译回归](../tests/desktop_translation.py)默认使用独立空目录确认授权、拒绝下载、人工译文导入、重启恢复和双语导出。配对样片会生成 11 句样例 `output/playwright/color.zh-ja.srt`。[翻译会话测试](../tests/translation_session.py)需要运行 Vite 开发服务器，在独立浏览器上下文模拟模型返回值，验证取消、继续、繁简转换、撤销和防止迟到的结果覆盖手改。[进程测试](../tests/translation_worker.py)本地生成单层测试文件，仅验证 DLL、控制标记、Unicode 路径与多轮数据传递，不包含训练权重。仅当已同意并下载正式模型时，才可给翻译回归加入 `--model` 实测双向译文。该测试本身不会下载模型。
+[翻译回归](../tests/desktop_translation.py)默认使用独立空目录确认授权、拒绝下载、人工译文导入、重启恢复和双语导出。配对样片会生成 11 句样例 `output/playwright/color.zh-ja.srt`。[翻译会话测试](../tests/translation_session.py)需要运行 Vite 开发服务器，在独立浏览器上下文模拟模型返回值，验证取消、继续、繁简转换、撤销和防止迟到的结果覆盖手改。[进程测试](../tests/translation_worker.py)本地生成单层测试文件，仅验证 DLL、控制标记、Unicode 路径与多轮数据传递，不包含训练权重。仅当已同意并下载正式模型时，才可给翻译回归加入 `--model` 实测双向译文。该测试本身不会下载模型。配合已有录音和识别稿，以下命令可验证从日语原声到双语 SRT，并在两个方向测试停止、重启和继续补译。
+
+```powershell
+$recordings = '.work\fleurs-studio'
+python tests/desktop_translation.py --exe $exe --model `
+  --speech "$recordings\ja_jp\media\多人朗读.mp4" `
+  --batch "$recordings\ja_jp\recognized.srt" `
+  --mandarin-batch "$recordings\cmn_hans_cn\recognized.srt"
+```
+
+测试将机器翻译样例保存到 `output/playwright/batch.ja-zh.srt` 与 `output/playwright/batch.zh-ja.srt`，原文在上、译文在下。每句用 FFprobe 复读并检查原文和起止时间。
 
 识别测试默认使用已准备好的模型。需要验证首次模型准备且允许联网下载 Silero VAD 时，才给 `desktop_smoke.py` 增加 `--check-download`。它在临时目录复用本地 Whisper small，验证拒绝、同意、校验和自动继续。桌面测试使用独立项目和 WebView2 目录，操作自己进程的文件选择框，退出后清理测试稿。测试不会修改操作系统的联网设置或系统音量。
 
@@ -127,16 +159,34 @@ python tests/desktop_long.py .work/long-studio --exe $exe
 
 ### 构建和回归结果
 
-- Rust 单元与集成测试 34 项、前端单元测试 17 项通过。类型检查、Clippy、Rust 格式、前端格式和集成脚本静态检查通过。
+0.3.0 的[多语言、耳语、混音、计时和速度测试](RECOGNITION.md)单独记录。用打包的程序验证了独显识别、模型切换后保留手工校对、日语原声到双语字幕的离线流程。便携 ZIP 解压后共 100 个文件，NSIS 安装包解包后的 98 个运行文件逐项一致。测试未执行系统安装。下文保留旧版测量，便于比较。
+
+- Rust 单元与集成测试 38 项、前端单元测试 17 项通过。类型检查、Clippy、Rust 格式、前端格式和集成脚本静态检查通过。
 - 编辑器自动化覆盖 960 × 600 到 1920 × 1080 的 7 种窗口尺寸，以及 1,800 条字幕的长稿。桌面测试覆盖 Windows 原生文件选择、保存、拒绝覆盖、简繁转换、试听、取消和项目恢复。
 - 从隔离目录按锁文件重新构建，18 个前端产物与打包时的文件逐字节相同。构建工具对按需加载的简转繁字典给出体积提醒，约 1.1 MB，未进入首屏脚本。
 - NSIS 包已解包核对。68 个运行文件与便携版一致，另有运行时版本标记。两个主程序仅 Tauri 的安装类型标记有差异。未进行系统安装测试。
+
+### 0.2.1 工作区与真实翻译
+
+桌面版从确认界面下载腾讯 Hy-MT2-1.8B Q4_K_M，文件大小与 SHA-256 均通过校验，自动继续首批翻译。之后在测试进程中屏蔽 HTTP(S) 代理和 WebView2 外部请求，不修改系统网络。日译中得到「駅はどこですか？」→「车站在哪儿？」，中译日得到「明天会下雨。」→「明日は雨が降ります。」。两种方向均完成单句重译、整批撤销与恢复、仅译文导出。
+
+| 输入 | 转写和翻译结果 |
+| --- | --- |
+| 日语录音片段 23.8 秒 | 直接从音轨生成 5 句，再翻译并以译文在上、原文在下导出。逐条核对原文和时间码。 |
+| 日语公开录音 602.64 秒 | 自动识别生成 114 句，停止翻译后重开，再补译并导出 114 条日中双语字幕。 |
+| 普通话公开录音 605.62 秒 | 自动识别生成 103 句，同样停止、重开、补译并导出 103 条中日双语字幕。 |
+
+两份完整录音的识别稿与前一版逐字节相同。217 条双语字幕的原文、起止时间和条目数都与各自的识别稿一致。这些检查衡量流程完整性。断句、专名和同音词仍需人工校对。
+
+日语录音第 2 句的「住所」被识别为「重所」，机器译成了「当地企业的困难」。在翻译侧栏点「编辑此句」修正原文并保存，核对后点「重新翻译」，结果变为「当地企业的地址」。实测撤销、恢复并重新导出后，另外 113 句及所有时间码均保持不变。
+
+在带中文和空格的路径下，通过独立的 `workspace.txt` 启动桌面版，不传项目、模型或临时目录环境变量。检查工作区内的数据库、WebView2 目录、识别音频和预览目录，确认替代系统临时目录的测试文件夹保持为空。窗口关闭后，任务和预览临时目录均已清理。另测工作区不可用、禁止静默回退、模型损坏后重新校验和跨盘新建文件的保护逻辑。使用实际账户的路径设置启动便携版，两组模型均报告缺失 0 字节，启动和关闭前后默认账户应用目录中的文件大小和修改时间均未改变。
 
 ### 0.2.0 日语与翻译
 
 日语自动检测和手动指定分别耗时 78.44 秒和 77.80 秒，输出的 114 条 SRT 字幕逐字节相同。对照参考稿采用 Unicode NFKC 归一化，保留假名、日文汉字与数字，不做中文简繁归一。日语长句优先在标点、停顿和短语间断开，对跨越窗口的短片段最多暂留一句，避免把「外交関係」这样的词拆成两条。
 
-Windows 实机覆盖日语音轨选择、译文导入、保护锁定句和手改、撤销、双语顺序、缺译拦截与仅译文另存。发行版实测 11 句中文和日文的原文、译文、起止时间逐句吻合，关闭再打开项目后仍可校对。普通话和英语两份公开录音的输出与 0.1.0 逐字节一致。已核对 Hy-MT2 权重的远端文件头和固定版本摘要，尚未下载正式权重做翻译质量测试。测试用的中文译文为人工示例。
+Windows 实机覆盖日语音轨选择、译文导入、保护锁定句和手改、撤销、双语顺序、缺译拦截与仅译文另存。发行版实测 11 句中文和日文的原文、译文、起止时间逐句吻合，关闭再打开项目后仍可校对。普通话和英语两份公开录音的输出与 0.1.0 逐字节一致。这组 11 句测试使用人工示例译文，真实模型验证结果见上节。
 
 ### 首版流程
 

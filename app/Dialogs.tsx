@@ -29,6 +29,7 @@ import {
   textLanguage,
   clock,
   languages,
+  recognitionModes,
   parseTime,
   trackName,
   type Cue,
@@ -37,12 +38,14 @@ import {
   type ExportOptions,
   type Format,
   type Project,
+  type RecognitionMode,
 } from "./domain"
-import { ImportZone, Language, Recent, SampleCard } from "./Home"
+import { ImportZone, Recognition, RecognitionSettings, Recent, SampleCard } from "./Home"
 import { player } from "./player"
 import {
   addCue,
   cancel,
+  chooseRecognition,
   commit,
   copyAll,
   dialog,
@@ -76,7 +79,7 @@ const titles: Record<DialogName, string> = {
   new: "新建文稿",
   search: "搜索命令、字幕或时间",
   prepare: "准备本机识别模型",
-  track: "音轨与识别语种",
+  track: "音轨与语音识别",
   delete: "删除当前字幕？",
   shortcuts: "键盘快捷键",
   projects: "全部项目",
@@ -310,6 +313,7 @@ function Create() {
 function ModelDialog({ resume }: { resume: boolean }) {
   const downloading = useStudio((s) => s.downloading)
   const status = useStudio((s) => s.models)
+  const profile = useStudio((s) => recognitionModes[s.recognitionMode])
   useEffect(() => {
     if (!get().models) void models().catch(fail)
   }, [])
@@ -319,9 +323,10 @@ function ModelDialog({ resume }: { resume: boolean }) {
       <div className="engine">
         <Cpu size={26} />
         <div>
-          <strong>Whisper small · 多语言</strong>
+          <strong>Whisper {profile.model}</strong>
           <span>Silero VAD · 人声检测</span>
         </div>
+        {!downloading && <Recognition />}
       </div>
       {downloading ? (
         <>
@@ -335,13 +340,16 @@ function ModelDialog({ resume }: { resume: boolean }) {
         </>
       ) : (
         <>
+          <p>{profile.hint}</p>
           <p>
             {!status
               ? "正在检查模型"
               : status.missingBytes
                 ? "首次使用需从 Hugging Face 下载约 " +
-                  Math.ceil(status.missingBytes / 1048576) +
-                  " MiB 的模型文件，请预留足够的磁盘空间。" +
+                  (status.missingBytes >= 1073741824
+                    ? (status.missingBytes / 1073741824).toFixed(2) + " GiB"
+                    : Math.ceil(status.missingBytes / 1048576) + " MiB") +
+                  " 的模型文件，请预留足够的磁盘空间。" +
                   (resume ? "准备好后会自动继续当前影片。" : "")
                 : "模型已校验，可在断网时从影片原声生成字幕。"}
           </p>
@@ -361,6 +369,12 @@ function ModelDialog({ resume }: { resume: boolean }) {
             同意并下载
           </Button>
         </Footer>
+      ) : status && resume ? (
+        <Footer>
+          <Button className="solid" onClick={() => void prepare()}>
+            开始识别
+          </Button>
+        </Footer>
       ) : (
         <footer className="modal-footer">
           <Button className="solid" onClick={() => dialog(null)}>
@@ -375,6 +389,9 @@ function ModelDialog({ resume }: { resume: boolean }) {
 function Tracks({ project }: { project: Project }) {
   const [track, chooseTrack] = useState(() => get().track)
   const [language, chooseLanguage] = useState(() => get().language)
+  const preferred = useStudio((s) => s.recognitionMode)
+  const [selectedMode, chooseMode] = useState<RecognitionMode | null>(null)
+  const mode = selectedMode ?? preferred
   const { info } = project
   const audio = useRef<HTMLAudioElement | null>(null)
   const generation = useRef(0)
@@ -456,12 +473,18 @@ function Tracks({ project }: { project: Project }) {
         />
         <span>{clock(info.media.durationMs, 0)}</span>
       </div>
-      <div className="drop-footer">
-        <span>原声语种</span>
-        <Language value={language} onChange={chooseLanguage} />
-      </div>
+      <RecognitionSettings language={language} onLanguage={chooseLanguage} mode={mode} onMode={chooseMode} />
+      <p className="hint mode-tip">
+        <strong>Whisper {recognitionModes[mode].model}</strong> · {recognitionModes[mode].hint}
+        {language === "multi" && " 按对白停顿分段检测语种。"}
+      </p>
       {(info.jobId || !!project.cues.length) && (
         <p className="hint">
+          {info.recognitionDevice && (
+            <span className="previous-device">
+              上次使用 {recognitionModes[info.recognitionMode ?? "fast"].label} · {info.recognitionDevice}
+            </span>
+          )}
           {info.detectedLanguage &&
             "上次识别语种为" + (languages[info.detectedLanguage] ?? info.detectedLanguage) + "。"}
           重新识别会另建一份稿件。当前字幕和手动修改将保留在项目列表中。
@@ -472,6 +495,7 @@ function Tracks({ project }: { project: Project }) {
           className="solid"
           onClick={() => {
             stop()
+            if (selectedMode) chooseRecognition(selectedMode, false)
             set({ track, language })
             void prepare()
           }}

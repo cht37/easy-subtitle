@@ -52,12 +52,12 @@ def score(target):
                 if idx is None
                 else (candidates[idx][1] - base - a, candidates[idx + len(needle) - 1][2] - base - b)
             )
-            row = dict(
-                at=base + a,
-                text=" ".join(needle),
-                errors=errors,
-                passed=bool(errors and max(map(abs, errors)) <= 500),
-            )
+            row = {
+                "at": base + a,
+                "text": " ".join(needle),
+                "errors": errors,
+                "passed": bool(errors and max(map(abs, errors)) <= 500),
+            }
             all_phrases.append(row)
             # Keep the original 30-phrase sample fixed. Also inspect every
             # repeat boundary so an early first word cannot escape detection.
@@ -105,28 +105,32 @@ def measured_run(args, base):
 
     peak = 0
     start = time.monotonic()
-    with (base / "progress.log").open("wb") as log:
-        with subprocess.Popen(
+    with (
+        (base / "progress.log").open("wb") as log,
+        subprocess.Popen(
             args, stderr=log, stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW
-        ) as child:
-            root = psutil.Process(child.pid)
-            while child.poll() is None:
-                try:
-                    family = root.children(recursive=True) + [root]
-                    usage = sum(p.memory_info().rss for p in family)
-                    peak = max(peak, usage)
-                except psutil.NoSuchProcess:
-                    pass
-                if time.monotonic() - start > 7200:
-                    child.kill()
-                    raise TimeoutError("Recognition timed out")
-                time.sleep(0.1)
-            if child.returncode:
-                raise RuntimeError((base / "progress.log").read_text("utf8")[-500:])
-            output = child.stdout.read().decode("utf8").strip()
-    stats = dict(
-        peakWorkingSetMiB=round(peak / 1048576, 2), seconds=round(time.monotonic() - start, 2), summary=output
-    )
+        ) as child,
+    ):
+        root = psutil.Process(child.pid)
+        while child.poll() is None:
+            try:
+                family = root.children(recursive=True) + [root]
+                usage = sum(p.memory_info().rss for p in family)
+                peak = max(peak, usage)
+            except psutil.NoSuchProcess:
+                pass
+            if time.monotonic() - start > 7200:
+                child.kill()
+                raise TimeoutError("Recognition timed out")
+            time.sleep(0.1)
+        if child.returncode:
+            raise RuntimeError((base / "progress.log").read_text("utf8")[-500:])
+        output = child.stdout.read().decode("utf8").strip()
+    stats = {
+        "peakWorkingSetMiB": round(peak / 1048576, 2),
+        "seconds": round(time.monotonic() - start, 2),
+        "summary": output,
+    }
     (base / "measurement.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf8")
     print(stats, file=sys.stderr)
 
@@ -134,6 +138,8 @@ def measured_run(args, base):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--mode", choices=["fast", "dialogue", "film"], default="fast")
+    parser.add_argument("--cli", type=Path, default=CLI)
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--measure", action="store_true", help="Sample the process tree using psutil")
     args = parser.parse_args()
@@ -169,7 +175,7 @@ def main():
                 CYCLES * LENGTH,
                 video,
             )
-        command = [CLI, video, "--output", result, "--overwrite"]
+        command = [args.cli, video, "--mode", args.mode, "--output", result, "--overwrite"]
         if args.measure:
             measured_run(command, base)
         else:

@@ -33,8 +33,12 @@ try {
     Copy-Item -Force -LiteralPath 'docs\WINDOWS.txt' -Destination (Join-Path $portable 'README.txt')
     $paths = @("$product.exe",'README.txt')
     $runtime = Join-Path $repo 'src-tauri\runtime'
-    New-Item -ItemType Directory -Force -Path (Join-Path $portable 'runtime\translation') | Out-Null
-    foreach ($file in (Get-ChildItem -File -LiteralPath $runtime, (Join-Path $runtime 'translation') | Sort-Object FullName)) {
+    $dirs = @($runtime)
+    foreach ($subdir in 'translation','speech','speech\vulkan') {
+        $dirs += Join-Path $runtime $subdir
+        New-Item -ItemType Directory -Force -Path (Join-Path $portable "runtime\$subdir") | Out-Null
+    }
+    foreach ($file in (Get-ChildItem -File -LiteralPath $dirs | Sort-Object FullName)) {
         if ($file.Extension -notin @('.exe','.dll','.txt','.md')) { continue }
         $rel = 'runtime\' + $file.FullName.Substring($runtime.Length + 1)
         $source = Join-Path $build $rel
@@ -44,7 +48,7 @@ try {
         Copy-Item -Force -LiteralPath $source -Destination (Join-Path $portable $rel)
         $paths += $rel
     }
-    foreach ($name in 'whisper-cli.exe','whisper-vad-speech-segments.exe','ffprobe.exe','ffmpeg.exe','THIRD-PARTY-NOTICES.txt','translation\ez-translate-worker.exe','translation\llama.dll','translation\ggml.dll','translation\libomp.dll') {
+    foreach ($name in 'whisper-cli.exe','whisper-vad-speech-segments.exe','ffprobe.exe','ffmpeg.exe','THIRD-PARTY-NOTICES.txt','translation\ez-translate-worker.exe','translation\llama.dll','translation\ggml.dll','translation\libomp.dll','speech\ez-speech-worker.exe','speech\vulkan\ggml-vulkan.dll','speech\ggml.dll','speech\libomp.dll') {
         if ("runtime\$name" -notin $paths) { throw "Missing $name" }
     }
 

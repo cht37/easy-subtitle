@@ -1,6 +1,14 @@
+import { realpathSync } from "node:fs"
 import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwind from "@tailwindcss/vite"
+
+// Vite's /@fs middleware on Windows strips the drive from imported media.
+// Make its server root use the same drive when started through a junction.
+if (process.platform === "win32") {
+  const physical = realpathSync.native(process.cwd())
+  if (physical.slice(0, 2) !== process.cwd().slice(0, 2)) process.chdir(physical)
+}
 
 export default defineConfig({
   root: "app",

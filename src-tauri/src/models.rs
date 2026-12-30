@@ -1,3 +1,4 @@
+use crate::domain::RecognitionMode;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,11 +13,17 @@ struct Model {
     sha256: &'static str,
 }
 
-const WHISPER: Model = Model {
-    name:"ggml-small.bin",
-    url:"https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
-    bytes:487601967,
-    sha256:"1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+const SMALL: Model = Model {
+    name: "ggml-small.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+    bytes: 487_601_967,
+    sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+};
+const LARGE: Model = Model {
+    name: "ggml-large-v3.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3.bin",
+    bytes: 3_095_033_483,
+    sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
 };
 const SILERO: Model = Model {
     name:"ggml-silero-v6.2.0.bin",
@@ -37,21 +44,44 @@ const HY_MT: Model = Model {
 pub enum ModelGroup {
     #[default]
     Speech,
+    Film,
     Translation,
 }
 
 impl ModelGroup {
     fn files(self) -> &'static [Model] {
         match self {
-            Self::Speech => &[SILERO, WHISPER],
+            Self::Speech => &[SILERO, SMALL],
+            Self::Film => &[SILERO, LARGE],
             Self::Translation => &[HY_MT],
         }
+    }
+}
+
+impl RecognitionMode {
+    pub fn group(self) -> ModelGroup {
+        match self {
+            Self::Fast | Self::Dialogue => ModelGroup::Speech,
+            Self::Film => ModelGroup::Film,
+        }
+    }
+
+    fn model(self) -> &'static Model {
+        match self {
+            Self::Fast | Self::Dialogue => &SMALL,
+            Self::Film => &LARGE,
+        }
+    }
+
+    pub fn model_name(self) -> &'static str {
+        self.model().name
     }
 }
 
 #[derive(Clone)]
 pub struct Models {
     dir: PathBuf,
+    temp: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -59,6 +89,7 @@ pub struct Models {
 pub struct ModelStatus {
     pub missing_bytes: u64,
     pub directory: PathBuf,
+    pub model: &'static str,
 }
 
 async fn valid(path: &Path, model: &Model) -> bool {
@@ -82,39 +113,43 @@ async fn valid(path: &Path, model: &Model) -> bool {
 }
 
 impl Models {
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
-        let dir = dir.into();
+    pub fn new(dir: impl Into<PathBuf>, temp: impl Into<PathBuf>) -> Self {
         Self {
-            dir: std::path::absolute(&dir).unwrap_or(dir),
+            dir: dir.into(),
+            temp: temp.into(),
         }
     }
 
-    /// b5907 receives Windows arguments through a narrow argv. When the
-    /// model directory contains non-ASCII characters, give the worker a
-    /// Unicode current directory and ASCII-only relative filenames. This
-    /// avoids changing the user's code page or duplicating a 465 MiB model.
-    pub(crate) fn job(&self) -> Result<(tempfile::TempDir, Self)> {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("ez-subtitle-job-");
+    /// b5907 receives narrow argv. Keep the job in the requested workspace
+    /// even when the model directory needs Unicode support. NTFS links cost
+    /// no extra model space. Cross-volume jobs use a private copy instead.
+    pub(crate) fn job(&self, mode: RecognitionMode) -> Result<(tempfile::TempDir, Self)> {
+        let job = tempfile::Builder::new()
+            .prefix("ez-subtitle-job-")
+            .tempdir_in(&self.temp)
+            .with_context(|| format!("无法创建临时音频目录 {}", self.temp.display()))?;
+        let mut worker = self.clone();
         if cfg!(windows) && !self.dir.as_os_str().is_ascii() {
-            let dir = builder
-                .tempdir_in(&self.dir)
-                .context("无法在模型目录创建临时音频，请检查写入权限和磁盘空间")?;
-            return Ok((
-                dir,
-                Self {
-                    dir: PathBuf::from(".."),
-                },
-            ));
+            for model in mode.group().files() {
+                // The resident worker uses wide argv. Only the VAD and legacy
+                // CLI need an ASCII relative path, even across volumes.
+                if mode.enhanced() && model.name != SILERO.name {
+                    continue;
+                }
+                let source = self.dir.join(model.name);
+                let local = job.path().join(model.name);
+                if std::fs::hard_link(&source, &local).is_err() {
+                    std::fs::copy(&source, &local)
+                        .context("无法准备识别模型，请检查磁盘空间和写入权限")?;
+                }
+            }
+            worker.dir = PathBuf::from(".");
         }
-        Ok((
-            builder.tempdir().context("无法创建临时音频目录")?,
-            self.clone(),
-        ))
+        Ok((job, worker))
     }
 
-    pub fn whisper(&self) -> PathBuf {
-        self.dir.join(WHISPER.name)
+    pub fn whisper(&self, mode: RecognitionMode) -> PathBuf {
+        self.dir.join(mode.model_name())
     }
     pub fn silero(&self) -> PathBuf {
         self.dir.join(SILERO.name)
@@ -125,6 +160,17 @@ impl Models {
     pub async fn status(&self) -> ModelStatus {
         self.status_for(ModelGroup::Speech).await
     }
+    /// On a fresh desktop profile, prefer the full model only if it has
+    /// already been prepared. Never initiate a download to choose a default.
+    pub async fn preferred_speech(&self) -> ModelStatus {
+        let film = self.status_for(ModelGroup::Film).await;
+        if film.missing_bytes == 0 {
+            film
+        } else {
+            self.status().await
+        }
+    }
+
     pub async fn status_for(&self, group: ModelGroup) -> ModelStatus {
         let mut missing_bytes = 0;
         for model in group.files() {
@@ -135,6 +181,11 @@ impl Models {
         ModelStatus {
             missing_bytes,
             directory: self.dir.clone(),
+            model: match group {
+                ModelGroup::Speech => SMALL.name,
+                ModelGroup::Film => LARGE.name,
+                ModelGroup::Translation => HY_MT.name,
+            },
         }
     }
 
@@ -164,7 +215,10 @@ impl Models {
                 .await
                 .context("无法连接模型下载站，请检查网络后重试")?
                 .error_for_status()?;
-            let temp = tempfile::NamedTempFile::new_in(&self.dir)?;
+            let temp = tempfile::Builder::new()
+                .prefix("ez-subtitle-download-")
+                .tempfile_in(&self.temp)
+                .context("无法在工作区创建下载文件，请检查写入权限和可用空间")?;
             let mut output = tokio::fs::File::from_std(temp.reopen()?);
             let mut hashed = Sha256::new();
             let mut bytes = 0;
@@ -189,7 +243,7 @@ impl Models {
                 bytes == model.bytes && hex::encode(hashed.finalize()) == model.sha256,
                 "模型校验失败，请重新下载"
             );
-            temp.persist(path)?;
+            crate::workspace::publish(temp, &path, true)?;
             received += bytes;
             report(received, total);
         }
@@ -205,16 +259,20 @@ mod tests {
         let profile = tempfile::tempdir().unwrap();
         let root = profile.path().join("模型 目录");
         std::fs::create_dir(&root).unwrap();
-        let models = Models::new(&root);
-        std::fs::write(models.whisper(), b"whisper").unwrap();
+        let scratch = profile.path().join("临时 目录");
+        std::fs::create_dir(&scratch).unwrap();
+        let models = Models::new(&root, &scratch);
+        let mode = RecognitionMode::Fast;
+        std::fs::write(models.whisper(mode), b"whisper").unwrap();
         std::fs::write(models.silero(), b"silero").unwrap();
-        let (job, worker) = models.job().unwrap();
+        let (job, worker) = models.job(mode).unwrap();
+        assert_eq!(job.path().parent(), Some(scratch.as_path()));
         if cfg!(windows) {
-            assert!(worker.whisper().as_os_str().is_ascii());
+            assert!(worker.whisper(mode).as_os_str().is_ascii());
             assert!(worker.silero().as_os_str().is_ascii());
         }
         assert_eq!(
-            std::fs::read(job.path().join(worker.whisper())).unwrap(),
+            std::fs::read(job.path().join(worker.whisper(mode))).unwrap(),
             b"whisper"
         );
         assert_eq!(
@@ -222,19 +280,28 @@ mod tests {
             b"silero"
         );
         drop(job);
+        assert_eq!(std::fs::read_dir(scratch).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(root).unwrap().count(), 2);
     }
 
     #[tokio::test]
     async fn does_not_fetch_or_accept_partial_files() {
         let dir = tempfile::tempdir().unwrap();
-        let models = Models::new(dir.path());
+        let models = Models::new(dir.path(), dir.path());
         std::fs::write(models.silero(), [0; 64]).unwrap();
         assert_eq!(
             models.status().await.missing_bytes,
-            WHISPER.bytes + SILERO.bytes
+            SMALL.bytes + SILERO.bytes
         );
-        assert!(!models.whisper().exists());
+        assert!(!models.whisper(RecognitionMode::Fast).exists());
+        assert_eq!(
+            models
+                .status_for(RecognitionMode::Film.group())
+                .await
+                .missing_bytes,
+            LARGE.bytes + SILERO.bytes
+        );
+        assert!(!models.whisper(RecognitionMode::Film).exists());
         assert_eq!(
             models
                 .status_for(ModelGroup::Translation)
@@ -253,7 +320,7 @@ mod tests {
         );
         assert_eq!(
             models.status().await.missing_bytes,
-            WHISPER.bytes + SILERO.bytes
+            SMALL.bytes + SILERO.bytes
         );
     }
 }

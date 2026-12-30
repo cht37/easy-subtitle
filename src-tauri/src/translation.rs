@@ -283,7 +283,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let engine = Engine {
             tools: Tools::new(root.path()),
-            models: Models::new(root.path()),
+            models: Models::new(root.path(), root.path()),
         };
         let cues = [Cue::new(0, 1000, "おはよう。".into())];
         let token = CancellationToken::new();

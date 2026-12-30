@@ -2,6 +2,7 @@ export type Track = {
   index: number
   codec: string
   channels: number
+  channelLayout?: string | null
   language: string | null
   title: string | null
   isDefault: boolean
@@ -26,6 +27,8 @@ export type ProjectInfo = {
   track: number | null
   language: string
   detectedLanguage: string | null
+  recognitionMode?: RecognitionMode
+  recognitionDevice?: string | null
   jobId: string | null
   error: string | null
   processedMs: number
@@ -69,10 +72,28 @@ export type ExportOptions = {
   last?: number
   zeroStart: boolean
 }
-export type ModelStatus = { directory: string; missingBytes: number }
+export type ModelStatus = { directory: string; missingBytes: number; model?: string }
+export const recognitionModes = {
+  fast: { label: "基础识别", model: "small", group: "speech", hint: "适合清晰的独白，使用 CPU。" },
+  dialogue: {
+    label: "对白增强",
+    model: "small",
+    group: "speech",
+    hint: "用现有小模型补听轻声对白，优先使用独显。",
+  },
+  film: {
+    label: "影片精识",
+    model: "large-v3",
+    group: "film",
+    hint: "适合轻声、杂音和多人对白。优先使用独显，无可用独显时使用 CPU。",
+  },
+} as const
+export type RecognitionMode = keyof typeof recognitionModes
+export type ModelGroup = (typeof recognitionModes)[RecognitionMode]["group"] | "translation"
 
 export const languages: Record<string, string> = {
   auto: "自动检测",
+  multi: "多语种",
   zh: "中文",
   ja: "日语",
   en: "英语",

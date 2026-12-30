@@ -1,7 +1,12 @@
 use crate::alignment::{settle_japanese, Aligner, Span, CONTEXT_MS};
-use crate::domain::{id, Batch, Media, Segment, Stage, Token};
+use crate::dialogue::{
+    confirmed, include_soft, lift_dialogue, lift_quiet, lift_scene, missed, padded, plausible,
+    split_at, unresolved, DialogueContext,
+};
+use crate::domain::{id, Batch, Media, RecognitionMode, Segment, Stage, Token};
 use crate::media::{run, Tools};
 use crate::models::Models;
+use crate::speech::SpeechSession;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use std::{path::Path, process::Stdio};
@@ -35,6 +40,10 @@ struct RawSegment {
     text: String,
     #[serde(default)]
     tokens: Vec<RawToken>,
+    #[serde(rename = "noSpeech")]
+    no_speech: Option<f32>,
+    #[serde(rename = "meanLogProb")]
+    mean_log_prob: Option<f32>,
 }
 #[derive(Deserialize)]
 struct RawToken {
@@ -54,13 +63,20 @@ impl Offsets {
     }
 }
 
-fn parse_segments(bytes: &[u8], start: u64, end: u64) -> Result<(String, Vec<Segment>)> {
+fn parse_segments(bytes: &[u8], range: Span, tentative: bool) -> Result<(String, Vec<Segment>)> {
+    let Span { start, end } = range;
     let raw: Transcript =
         serde_json::from_slice(bytes).context("识别引擎返回的时间数据不完整，请重试")?;
     let segments = raw
         .transcription
         .into_iter()
         .filter_map(|s| {
+            if tentative
+                && (s.no_speech.is_none_or(|p| p > 0.60)
+                    || s.mean_log_prob.is_none_or(|p| p < -0.75))
+            {
+                return None;
+            }
             let (start_ms, end_ms) = s.offsets.mapped(start, end);
             if s.text.trim().is_empty() || end_ms <= start_ms {
                 return None;
@@ -153,67 +169,6 @@ fn cut(voice: &[Span], end: u64, eof: bool) -> (u64, bool) {
     }
 }
 
-/// Make very quiet speech audible to VAD and Whisper without compressing
-/// ordinary speech or moving samples. Peak look-ahead keeps nearby loud
-/// sounds at unity gain. Work on a copy: the decoder may reuse the tail
-/// of the window at the next boundary.
-fn lift_quiet(pcm: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    const FRAME: usize = BYTES_PER_MS * 100;
-    const TARGET: u16 = 2048; // -24 dBFS peak
-    const MAX_GAIN: f32 = 64.0;
-    let peaks: Vec<u16> = pcm
-        .chunks(FRAME)
-        .map(|chunk| {
-            chunk
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| i16::from_le_bytes(*pair).unsigned_abs())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    // Raising the noise floor in short pauses and soft consonants changes
-    // both VAD and token timing. Require a sustained quiet passage, unless
-    // the entire clip is quiet. Keep the original samples untouched.
-    const QUIET_FRAMES: usize = 2000 * BYTES_PER_MS / FRAME;
-    let min_quiet = peaks.len().min(QUIET_FRAMES);
-    if min_quiet == 0
-        || !peaks
-            .windows(min_quiet)
-            .any(|run| run.iter().all(|&peak| peak < TARGET))
-    {
-        return std::borrow::Cow::Borrowed(pcm);
-    }
-    let gain = |i: usize| {
-        let peak = *peaks[i.saturating_sub(4)..(i + 4).min(peaks.len())]
-            .iter()
-            .max()
-            .unwrap_or(&0);
-        if !(8..TARGET).contains(&peak) {
-            1.0
-        } else {
-            (TARGET as f32 / peak as f32).min(MAX_GAIN)
-        }
-    };
-    let gains: Vec<f32> = (0..=peaks.len()).map(gain).collect();
-    if gains.iter().all(|&g| g == 1.0) {
-        return std::borrow::Cow::Borrowed(pcm);
-    }
-    let mut out = pcm.to_vec();
-    for (chunk, ramp) in out.chunks_mut(FRAME).zip(gains.windows(2)) {
-        if ramp == [1.0, 1.0] {
-            continue;
-        }
-        for (i, pair) in chunk.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let g = ramp[0] + (ramp[1] - ramp[0]) * i as f32 / (FRAME / 2) as f32;
-            let value = (i16::from_le_bytes(*pair) as f32 * g).round() as i16;
-            *pair = value.to_le_bytes();
-        }
-    }
-    std::borrow::Cow::Owned(out)
-}
-
 async fn write_wave(path: &Path, pcm: &[u8]) -> Result<()> {
     use tokio::io::AsyncWriteExt;
     let mut file = tokio::fs::File::create(path).await?;
@@ -233,19 +188,28 @@ async fn write_wave(path: &Path, pcm: &[u8]) -> Result<()> {
 }
 
 impl Engine {
-    async fn detect(&self, dir: &Path, pcm: &[u8], origin: u64, end: u64) -> Result<Vec<Span>> {
+    async fn detect(
+        &self,
+        dir: &Path,
+        pcm: &[u8],
+        window: Span,
+        sensitive: bool,
+    ) -> Result<Vec<Span>> {
         if pcm.iter().all(|b| *b == 0) {
             return Ok(vec![]);
         }
-        write_wave(&dir.join("window.wav"), pcm).await?;
+        let filename = if sensitive { "soft.wav" } else { "window.wav" };
+        write_wave(&dir.join(filename), pcm).await?;
         let mut cmd = self.tools.command("whisper-vad-speech-segments");
         cmd.current_dir(dir)
             .arg("-vm")
             .arg(self.models.silero())
             .args([
                 "-f",
-                "window.wav",
+                filename,
                 "-np",
+                "-vt",
+                if sensitive { "0.26" } else { "0.50" },
                 "-vsd",
                 "160",
                 "-vp",
@@ -253,13 +217,17 @@ impl Engine {
                 "-vo",
                 "0",
                 "-vspd",
-                "160",
+                if sensitive { "96" } else { "160" },
             ]);
         let output = run(&mut cmd, "人声检测失败，请检查模型").await?;
-        speech_spans(&String::from_utf8_lossy(&output.stdout), origin, end)
+        speech_spans(
+            &String::from_utf8_lossy(&output.stdout),
+            window.start,
+            window.end,
+        )
     }
 
-    async fn recognize(
+    async fn recognize_fast(
         &self,
         dir: &Path,
         pcm: &[u8],
@@ -271,7 +239,7 @@ impl Engine {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8));
         cmd.current_dir(dir)
             .arg("-m")
-            .arg(self.models.whisper())
+            .arg(self.models.whisper(RecognitionMode::Fast))
             .args([
                 "-f",
                 "region.wav",
@@ -297,7 +265,7 @@ impl Engine {
         let bytes = tokio::fs::read(&path)
             .await
             .context("未收到识别结果，请检查模型或可用空间")?;
-        parse_segments(&bytes, range.start, range.end)
+        parse_segments(&bytes, range, false)
     }
 
     pub async fn transcribe(
@@ -305,18 +273,33 @@ impl Engine {
         media: &Media,
         track: u32,
         language: &str,
+        mode: RecognitionMode,
         cancel: CancellationToken,
         mut publish: impl FnMut(Batch) -> Result<()>,
     ) -> Result<Stage> {
         ensure!(
             matches!(
                 language,
-                "auto" | "zh" | "en" | "ja" | "ko" | "fr" | "de" | "es" | "it" | "pt" | "ru"
+                "auto"
+                    | "multi"
+                    | "zh"
+                    | "en"
+                    | "ja"
+                    | "ko"
+                    | "fr"
+                    | "de"
+                    | "es"
+                    | "it"
+                    | "pt"
+                    | "ru"
             ),
             "请选择支持的识别语种"
         );
         media.check_track(track)?;
-        let (dir, models) = self.models.job()?;
+        let (dir, models) = self.models.job(mode)?;
+        let mut session = mode
+            .enhanced()
+            .then(|| SpeechSession::new(self.models.whisper(mode)));
         let worker = Self {
             tools: self.tools.clone(),
             models,
@@ -326,8 +309,9 @@ impl Engine {
         let outcome = tokio::select! {
             biased;
             _=cancel.cancelled()=>Ok(Stage::Cancelled),
-            result=worker.process(dir.path(),media,track,language,&mut publish)=>result,
+            result=worker.process(dir.path(),media,track,language,&mut session,&mut publish)=>result,
         };
+        drop(session);
         let path = dir.path().to_owned();
         if dir.close().is_err() {
             // Windows can retain a file handle briefly after TerminateProcess.
@@ -351,12 +335,16 @@ impl Engine {
         media: &Media,
         track: u32,
         language: &str,
+        session: &mut Option<SpeechSession>,
         publish: &mut impl FnMut(Batch) -> Result<()>,
     ) -> Result<Stage> {
         publish(Batch::progress(Stage::Reading, 0))?;
+        let enhanced = session.is_some();
+        let multi = language == "multi";
         let mut decoder = self
             .tools
-            .decode(media, track)?
+            .speech_input(media, track, enhanced)
+            .await?
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -378,7 +366,8 @@ impl Engine {
         let mut cursor = 0;
         let mut overlap = false;
         let mut pcm = Vec::with_capacity(WINDOW as usize * BYTES_PER_MS);
-        let mut aligner = Aligner::default();
+        let mut aligner = Aligner::new(enhanced);
+        let mut context = DialogueContext::default();
         let mut tail = None;
         let mut count = 0;
         let mut detected = None::<String>;
@@ -394,35 +383,117 @@ impl Engine {
             if end <= cursor {
                 break;
             }
-            let window = lift_quiet(&pcm);
-            let spans = self.detect(dir, &window, origin, end).await?;
+            let bounds = Span { start: origin, end };
+            let normal = if enhanced {
+                lift_scene(&pcm)
+            } else {
+                lift_quiet(&pcm)
+            };
+            let soft = enhanced.then(|| lift_dialogue(&pcm));
+            let (primary, spans) = if let Some(audio) = &soft {
+                let (primary, mut sensitive) = tokio::try_join!(
+                    self.detect(dir, &normal, bounds, false),
+                    self.detect(dir, audio, bounds, true)
+                )?;
+                let mut spans = include_soft(&primary, &sensitive, &pcm, bounds);
+                if let Some(remaining) = unresolved(&pcm, bounds, &spans) {
+                    let extra = self
+                        .detect(dir, &lift_scene(&remaining), bounds, true)
+                        .await?;
+                    if !extra.is_empty() {
+                        sensitive.extend(extra);
+                        spans = include_soft(&primary, &sensitive, &pcm, bounds);
+                    }
+                }
+                (primary, spans)
+            } else {
+                let spans = self.detect(dir, &normal, bounds, false).await?;
+                (spans.clone(), spans)
+            };
             let (until, next_overlap) = cut(&spans, end, eof);
             let mut rest = &spans[..spans.partition_point(|v| v.start < until)];
+            let mut previous_end = None;
             while !rest.is_empty() {
                 // Splitting at long pauses prevents hallucinated dialogue in the
                 // gap. Short pauses remain in the actual PCM given to Whisper.
-                let k = rest
-                    .windows(2)
-                    .position(|w| w[1].start.saturating_sub(w[0].end) >= 1050)
-                    .map_or(rest.len(), |i| i + 1);
+                let k = split_at(rest, &primary, multi, enhanced);
                 let (voice, remaining) = rest.split_at(k);
                 rest = remaining;
                 let first = voice[0].start;
                 let last = voice[k - 1].end;
+                let before = previous_end.replace(last);
                 if first >= until || last <= cursor {
                     continue;
                 }
-                let range = Span {
-                    start: first.saturating_sub(280).max(origin),
-                    end: (last + 400).min(if next_overlap { end } else { until }),
+                let limit = if next_overlap { end } else { until };
+                let range = if enhanced || multi {
+                    padded(
+                        Span {
+                            start: first,
+                            end: last,
+                        },
+                        before,
+                        rest.first().map(|v| v.start),
+                        Span {
+                            start: origin,
+                            end: limit,
+                        },
+                    )
+                } else {
+                    Span {
+                        start: first.saturating_sub(280).max(origin),
+                        end: (last + 400).min(limit),
+                    }
                 };
                 let offset = |at: u64| ((at - origin) as usize) * BYTES_PER_MS;
+                let tentative = !confirmed(voice[0], &primary);
+                // Gain for the second VAD pass also lifts the noise floor in
+                // pauses. Avoid feeding that noise back into normal speech.
+                let window = if tentative {
+                    soft.as_ref().unwrap_or(&normal)
+                } else {
+                    &normal
+                };
                 let samples = &window[offset(range.start)..offset(range.end)];
                 let progress = cursor.max(first);
                 publish(Batch::progress(Stage::Recognizing, progress))?;
-                let lang = detected.as_deref().unwrap_or(language);
-                let (found, segments) = self.recognize(dir, samples, range, lang).await?;
-                if language == "auto" && detected.is_none() && !segments.is_empty() {
+                let lang = if multi {
+                    "auto"
+                } else {
+                    detected.as_deref().unwrap_or(language)
+                };
+                let (found, segments, device) = if let Some(session) = session {
+                    // Short neighbouring phrases can depend on the preceding
+                    // tense or name. Keep the current audio boundaries intact.
+                    let prompt = context.prompt(first, !tentative && lang != "auto");
+                    let data = session.decode(&self.tools, samples, lang, prompt).await?;
+                    let (found, mut segments) = parse_segments(&data, range, tentative)?;
+                    if !plausible(&segments, last - first) {
+                        segments.clear();
+                    }
+                    if !tentative {
+                        let retry_lang = if segments.is_empty() { lang } else { &found };
+                        for clip in missed(voice, &segments, range) {
+                            let audio = &window[offset(clip.start)..offset(clip.end)];
+                            let data = session.decode(&self.tools, audio, retry_lang, "").await?;
+                            let (_, retry) = parse_segments(&data, clip, true)?;
+                            if plausible(&retry, clip.end - clip.start) {
+                                segments.extend(retry);
+                            }
+                        }
+                        segments.sort_by_key(|s| s.start_ms);
+                    }
+                    context.remember(last, &segments, !tentative && !multi);
+                    (found, segments, session.device())
+                } else {
+                    let (found, segments) = self.recognize_fast(dir, samples, range, lang).await?;
+                    (found, segments, Some("CPU".into()))
+                };
+                if language == "auto"
+                    && detected.is_none()
+                    && !segments.is_empty()
+                    && (!enhanced || (!tentative && last - first >= 2000))
+                {
                     detected = Some(found.clone())
                 }
                 let owned = Span {
@@ -442,7 +513,8 @@ impl Engine {
                 publish(Batch {
                     stage: Stage::Composing,
                     processed_ms: last.min(until),
-                    language: Some(found),
+                    language: (!segments.is_empty()).then_some(found),
+                    device,
                     segments,
                     cues,
                 })?;
@@ -474,6 +546,9 @@ impl Engine {
             batch.cues.push(last);
             publish(batch)?;
             count += 1;
+        }
+        if let Some(session) = session {
+            session.finish().await;
         }
         tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await?;
         let status = decoder.wait().await?;

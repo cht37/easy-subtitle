@@ -16,8 +16,18 @@ import {
 } from "lucide-react"
 import { api, native, samples } from "./api"
 import { Button, Menu, Shot } from "./controls"
-import { clock, languages, type ProjectInfo } from "./domain"
-import { dialog, fail, importNative, openSample, refresh, reopen, set, useStudio } from "./studio"
+import { clock, languages, recognitionModes, type ProjectInfo, type RecognitionMode } from "./domain"
+import {
+  chooseRecognition,
+  dialog,
+  fail,
+  importNative,
+  openSample,
+  refresh,
+  reopen,
+  set,
+  useStudio,
+} from "./studio"
 
 export function choose() {
   if (native) void importNative()
@@ -36,11 +46,64 @@ export function Language({ value, onChange }: { value?: string; onChange?: (lang
         </Button>
       }
       items={Object.entries(languages).map(([value, label]) => ({
-        label,
+        label: value === "multi" ? "多语种 · 分段检测" : label,
         checked: language === value,
         action: () => (onChange ? onChange(value) : set({ language: value })),
       }))}
     />
+  )
+}
+
+export function Recognition({
+  value,
+  onChange,
+}: {
+  value?: RecognitionMode
+  onChange?: (mode: RecognitionMode) => void
+}) {
+  const stored = useStudio((s) => s.recognitionMode)
+  const busy = useStudio((s) => !!(s.downloading || s.job || s.loading))
+  const mode = value ?? stored
+  return (
+    <Menu
+      align="end"
+      trigger={
+        <Button title="识别模式" className="recognition" disabled={busy}>
+          {recognitionModes[mode].label}
+          <ChevronDown size={13} />
+        </Button>
+      }
+      items={(Object.keys(recognitionModes) as RecognitionMode[]).map((id) => ({
+        label: recognitionModes[id].label + " · " + recognitionModes[id].model,
+        checked: id === mode,
+        action: () => (onChange ? onChange(id) : chooseRecognition(id)),
+      }))}
+    />
+  )
+}
+
+export function RecognitionSettings({
+  language,
+  onLanguage,
+  mode,
+  onMode,
+}: {
+  language?: string
+  onLanguage?: (language: string) => void
+  mode?: RecognitionMode
+  onMode?: (mode: RecognitionMode) => void
+}) {
+  return (
+    <div className="drop-footer">
+      <div>
+        <span>原声语种</span>
+        <Language value={language} onChange={onLanguage} />
+      </div>
+      <div>
+        <span>识别模式</span>
+        <Recognition value={mode} onChange={onMode} />
+      </div>
+    </div>
   )
 }
 
@@ -70,6 +133,7 @@ export function Recent({ items }: { items: ProjectInfo[] }) {
                 {p.media.sample ? "样片 · " : ""}
                 {clock(p.media.durationMs, 0)} ·{" "}
                 {p.stage === "complete" ? "已保存" : p.stage === "waiting" ? "待识别" : "未完成"}
+                {p.jobId && " · " + recognitionModes[p.recognitionMode ?? "fast"].label}
               </span>
             </div>
             {removing !== p.id && (
@@ -129,12 +193,7 @@ export function ImportZone({ small = false }: { small?: boolean }) {
           </span>
         )}
       </button>
-      {native && (
-        <div className="drop-footer">
-          <span>原声语种</span>
-          <Language />
-        </div>
-      )}
+      {native && <RecognitionSettings />}
     </div>
   )
 }
@@ -163,6 +222,7 @@ export function SampleCard({ compact = false }: { compact?: boolean }) {
 export function Home() {
   const recent = useStudio((s) => s.recent)
   const models = useStudio((s) => s.models)
+  const profile = useStudio((s) => recognitionModes[s.recognitionMode])
   const scroller = useRef<HTMLDivElement>(null)
   return (
     <main className="home" ref={scroller}>
@@ -196,7 +256,11 @@ export function Home() {
         </span>
         {native && (
           <Button icon={Cpu} onClick={() => dialog("models")}>
-            {!models ? "正在检查模型" : models.missingBytes ? "准备识别模型" : "Whisper small · 本机就绪"}
+            {!models
+              ? "正在检查模型"
+              : models.missingBytes
+                ? "准备识别模型"
+                : "Whisper " + profile.model + " · 本机就绪"}
             <ChevronRight size={13} />
           </Button>
         )}

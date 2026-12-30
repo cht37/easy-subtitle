@@ -35,6 +35,14 @@ impl Tools {
         child
     }
 
+    pub(crate) fn speech_worker(&self) -> Command {
+        let mut child = self.command("speech/ez-speech-worker");
+        child
+            .current_dir(self.dir.join("speech"))
+            .env_remove("GGML_BACKEND_PATH");
+        child
+    }
+
     pub fn ffmpeg(&self) -> Command {
         let mut cmd = self.command("ffmpeg");
         cmd.args([
@@ -52,6 +60,39 @@ impl Tools {
     /// Read from the common media time origin. first_pts pads a delayed audio
     /// stream and async compensates for timestamp gaps. Never seek each chunk.
     pub fn decode(&self, media: &Media, track: u32) -> Result<Command> {
+        self.decode_track(media, track, &audio_filter(None, false))
+    }
+
+    pub(crate) async fn speech_input(
+        &self,
+        media: &Media,
+        track: u32,
+        dialogue: bool,
+    ) -> Result<Command> {
+        if !dialogue {
+            return self.decode(media, track);
+        }
+        let selected = media
+            .tracks
+            .iter()
+            .find(|t| t.index == track)
+            .context("找不到所选音轨")?;
+        // Projects saved before channel metadata was added can still use
+        // centre dialogue. Never infer a channel order from count alone.
+        let mut layout = selected.channel_layout.clone();
+        if layout.is_none() && selected.channels > 2 {
+            layout = self
+                .probe(media.path()?)
+                .await?
+                .tracks
+                .into_iter()
+                .find(|t| t.index == track && t.channels == selected.channels)
+                .and_then(|t| t.channel_layout);
+        }
+        self.decode_track(media, track, &audio_filter(layout.as_deref(), true))
+    }
+
+    fn decode_track(&self, media: &Media, track: u32, filter: &str) -> Result<Command> {
         media.check_track(track)?;
         let mut cmd = self.ffmpeg();
         cmd.args(["-copyts", "-start_at_zero", "-i"])
@@ -63,7 +104,7 @@ impl Tools {
                 "-sn",
                 "-dn",
                 "-af",
-                "aresample=16000:async=1:first_pts=0",
+                filter,
                 "-t",
                 &seconds(media.duration_ms),
                 "-ac",
@@ -81,7 +122,7 @@ impl Tools {
         ensure!(path.is_file(), "找不到影片，请重新选择素材");
         let mut cmd = self.command("ffprobe");
         cmd.args(["-v","error","-protocol_whitelist","file,pipe","-of","json","-show_entries",
-            "format=duration:stream=index,codec_type,codec_name,width,height,duration,channels:stream_tags=language,title:stream_disposition=default,attached_pic","-i"])
+            "format=duration:stream=index,codec_type,codec_name,width,height,duration,channels,channel_layout:stream_tags=language,title:stream_disposition=default,attached_pic","-i"])
             .arg(path);
         let output = tokio::time::timeout(
             Duration::from_secs(30),
@@ -106,6 +147,7 @@ impl Tools {
                 index: item["index"].as_u64().context("音轨编号有误")? as u32,
                 codec: item["codec_name"].as_str().unwrap_or("未知").into(),
                 channels: item["channels"].as_u64().unwrap_or(0) as u32,
+                channel_layout: item["channel_layout"].as_str().map(String::from),
                 language: tag("language"),
                 title: tag("title"),
                 is_default: item["disposition"]["default"] == 1,
@@ -188,6 +230,25 @@ impl Tools {
     }
 }
 
+fn audio_filter(layout: Option<&str>, dialogue: bool) -> String {
+    const CLOCK: &str = "aresample=16000:async=1:first_pts=0";
+    if !dialogue {
+        return CLOCK.into();
+    }
+    // Only use named channels when the container actually declares them.
+    // Keep off-centre dialogue, de-emphasize effects and omit the LFE channel.
+    let mix = match layout {
+        Some("5.1" | "5.0") => "pan=mono|c0<FC+0.125*FL+0.125*FR+0.04*BL+0.04*BR,",
+        Some("5.1(side)" | "5.0(side)") => "pan=mono|c0<FC+0.125*FL+0.125*FR+0.04*SL+0.04*SR,",
+        Some("7.1" | "7.0") => {
+            "pan=mono|c0<FC+0.125*FL+0.125*FR+0.025*BL+0.025*BR+0.025*SL+0.025*SR,"
+        }
+        Some("3.0" | "3.1") => "pan=mono|c0<FC+0.16*FL+0.16*FR,",
+        _ => "",
+    };
+    format!("{mix}{CLOCK},highpass=f=75")
+}
+
 pub fn seconds(ms: u64) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
 }
@@ -210,4 +271,26 @@ pub async fn run(cmd: &mut Command, description: &str) -> Result<Output> {
         ));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_emphasize_the_center_of_declared_surround_dialogue() {
+        let simple = "aresample=16000:async=1:first_pts=0";
+        assert_eq!(audio_filter(Some("5.1"), false), simple);
+        for layout in [None, Some("stereo"), Some("quad"), Some("7.1(wide)")] {
+            assert_eq!(
+                audio_filter(layout, true),
+                format!("{simple},highpass=f=75")
+            );
+        }
+        let side = audio_filter(Some("5.1(side)"), true);
+        assert!(side.starts_with("pan=mono|c0<FC+") && side.contains("*SL"));
+        assert!(!side.contains("*BR") && !side.contains("LFE"));
+        let seven = audio_filter(Some("7.1"), true);
+        assert!(seven.contains("*BR") && seven.contains("*SR"));
+    }
 }

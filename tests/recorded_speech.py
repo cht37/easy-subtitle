@@ -54,12 +54,12 @@ def spoken_mandarin(sources, actual):
         frame += row["frames"]
     expected = units(" ".join(reference).lower(), True)
     errors = distance(expected, actual)
-    return dict(
-        skippedGlossRecordingStarts=positions,
-        units=len(expected),
-        errors=errors,
-        CER=round(errors / len(expected), 5),
-    )
+    return {
+        "skippedGlossRecordingStarts": positions,
+        "units": len(expected),
+        "errors": errors,
+        "CER": round(errors / len(expected), 5),
+    }
 
 
 def fetch(url, limit):
@@ -85,26 +85,33 @@ def prepare(folder, config):
     # command-line arguments from it. Generate numbered local filenames.
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         dest = Path(scratch)
-        with fetch(f"{source}/audio/test.tar.gz", 44 * 1024 * 1024) as data:
-            with tarfile.open(fileobj=data, mode="r|gz") as archive:
-                for item in archive:
-                    if not item.isfile() or not re.fullmatch(r"test/[0-9]+\.wav", item.name):
-                        continue
-                    name = item.name.split("/")[-1]
-                    if name not in lookup:
-                        continue
-                    row = lookup[name]
-                    length = int(row[5])
-                    assert 0 < length <= 60 * 16000 and item.size == 58 + length * 4
-                    wav = archive.extractfile(item).read()
-                    assert wav[:4] == b"RIFF" and wav[8:12] == b"WAVE"
-                    (dest / f"{len(refs)}.wav").write_bytes(wav)
-                    refs.append(
-                        dict(name=name, text=row[2], frames=length, sha256=hashlib.sha256(wav).hexdigest())
-                    )
-                    frames += length
-                    if frames >= 600 * 16000:
-                        break
+        with (
+            fetch(f"{source}/audio/test.tar.gz", 44 * 1024 * 1024) as data,
+            tarfile.open(fileobj=data, mode="r|gz") as archive,
+        ):
+            for item in archive:
+                if not item.isfile() or not re.fullmatch(r"test/[0-9]+\.wav", item.name):
+                    continue
+                name = item.name.split("/")[-1]
+                if name not in lookup:
+                    continue
+                row = lookup[name]
+                length = int(row[5])
+                assert 0 < length <= 60 * 16000 and item.size == 58 + length * 4
+                wav = archive.extractfile(item).read()
+                assert wav[:4] == b"RIFF" and wav[8:12] == b"WAVE"
+                (dest / f"{len(refs)}.wav").write_bytes(wav)
+                refs.append(
+                    {
+                        "name": name,
+                        "text": row[2],
+                        "frames": length,
+                        "sha256": hashlib.sha256(wav).hexdigest(),
+                    }
+                )
+                frames += length
+                if frames >= 600 * 16000:
+                    break
         assert frames >= 600 * 16000
         playlist = dest / "list.txt"
         playlist.write_text("".join(f"file '{i}.wav'\n" for i in range(len(refs))), encoding="ascii")
@@ -130,17 +137,17 @@ def score_units(text, lang):
     return units(text.lower(), lang == "zh")
 
 
-def measure(folder, lang, score_only, force_language):
+def measure(folder, lang, score_only, force_language, mode="fast", cli=None):
     media = folder / "media"
     film = media / FILM
     assert list(media.iterdir()) == [film]
-    suffix = "-forced" if force_language else ""
+    suffix = ("" if mode == "fast" else "-" + mode) + ("-forced" if force_language else "")
     result = folder / f"recognized{suffix}.srt"
     progress = folder / f"progress{suffix}.log"
     if not score_only:
         start = time.monotonic()
         extra = ["--language", lang] if force_language else []
-        proc = run(CLI, film, "--output", result, "--overwrite", *extra, timeout=3600)
+        proc = run(cli or CLI, film, "--mode", mode, "--output", result, "--overwrite", *extra, timeout=3600)
         print(f"{lang} {time.monotonic() - start:.2f}s", proc.stdout.strip(), flush=True)
         progress.write_text(proc.stderr, encoding="utf8")
     # The engine was given only the MP4. Load the reference after recognition.
@@ -157,6 +164,7 @@ def measure(folder, lang, score_only, force_language):
         assert len(expected) > 1000 and sum("\u3040" <= c <= "\u30ff" for c in actual) > 400
     errors = distance(expected, actual)
     report = {
+        "mode": mode,
         "language": lang,
         "seconds": round(duration, 2),
         "recordings": len(sources),
@@ -176,7 +184,9 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf8")
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--cli", type=Path, default=CLI)
     parser.add_argument("--language", choices=[*CONFIGS, "both", "all"], default="both")
+    parser.add_argument("--mode", choices=["fast", "dialogue", "film"], default="fast")
     parser.add_argument("--force-language", action="store_true", help="Override automatic detection")
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
@@ -191,4 +201,4 @@ if __name__ == "__main__":
         folder.mkdir(parents=True, exist_ok=True)
         if args.prepare:
             prepare(folder, config)
-        measure(folder, language, args.score_only, args.force_language)
+        measure(folder, language, args.score_only, args.force_language, args.mode, args.cli)

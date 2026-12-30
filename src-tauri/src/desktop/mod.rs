@@ -3,12 +3,13 @@ mod preview;
 
 use anyhow::{anyhow, Context};
 use ez_subtitle::{
-    domain::{Edit, Project, ProjectInfo, Stage},
+    domain::{Edit, Project, ProjectInfo, RecognitionMode, Stage},
     engine::Engine,
     media::Tools,
     models::{ModelGroup, ModelStatus, Models},
     store::Store,
     translation::{Progress, Report, Target},
+    workspace::Workspace,
 };
 use serde::Serialize;
 use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
@@ -33,6 +34,7 @@ struct Task {
 struct Studio {
     store: Store,
     engine: Engine,
+    temp: PathBuf,
     task: Mutex<Option<Task>>,
     preview: PathBuf,
     preview_dir: Mutex<Option<tempfile::TempDir>>,
@@ -43,13 +45,8 @@ struct Studio {
 }
 
 impl Studio {
-    fn new(app: &tauri::App) -> anyhow::Result<Self> {
-        let data = app.path().app_local_data_dir()?;
-        let data = std::env::var_os("EZ_SUBTITLE_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or(data);
-        anyhow::ensure!(data.is_absolute(), "项目目录必须是绝对路径");
-        fs::create_dir_all(&data).context("无法创建本机项目目录，请检查可用空间和写入权限")?;
+    fn new(app: &tauri::App, workspace: Workspace) -> anyhow::Result<Self> {
+        let Workspace { data, models, temp } = workspace;
         let lock = fs::File::options()
             .create(true)
             .write(true)
@@ -61,22 +58,19 @@ impl Studio {
         } else {
             app.path().resource_dir()?.join("runtime")
         };
-        let models = data.join("models");
-        let models = std::env::var_os("EZ_MODEL_DIR")
-            .map(PathBuf::from)
-            .unwrap_or(models);
-        anyhow::ensure!(models.is_absolute(), "模型目录必须是绝对路径");
         let preview = tempfile::Builder::new()
             .prefix("ez-subtitle-preview-")
-            .tempdir()?;
+            .tempdir_in(&temp)
+            .with_context(|| format!("无法写入预览目录 {}", temp.display()))?;
         app.asset_protocol_scope()
             .allow_directory(preview.path(), false)?;
         Ok(Self {
             store: Store::open(&data.join("studio.sqlite3"))?,
             engine: Engine {
                 tools: Tools::new(runtime),
-                models: Models::new(models),
+                models: Models::new(models, &temp),
             },
+            temp,
             task: Mutex::new(None),
             preview: preview.path().to_path_buf(),
             preview_dir: Mutex::new(Some(preview)),
@@ -129,12 +123,13 @@ impl Studio {
 async fn model_status(
     studio: State<'_, Studio>,
     group: Option<ModelGroup>,
+    prefer_film: Option<bool>,
 ) -> Response<ModelStatus> {
-    Ok(studio
-        .engine
-        .models
-        .status_for(group.unwrap_or_default())
-        .await)
+    let models = &studio.engine.models;
+    if prefer_film == Some(true) && matches!(group, None | Some(ModelGroup::Speech)) {
+        return Ok(models.preferred_speech().await);
+    }
+    Ok(models.status_for(group.unwrap_or_default()).await)
 }
 
 #[tauri::command]
@@ -159,12 +154,16 @@ async fn transcribe(
     job_id: String,
     track: u32,
     language: String,
+    mode: Option<RecognitionMode>,
     on_batch: Channel<Project>,
 ) -> Response<Project> {
     uuid::Uuid::parse_str(&job_id)?;
     let cancel = studio.begin(&job_id)?;
     let result = async {
-        let info = studio.store.start(&project_id, &job_id, track, language)?;
+        let mode = mode.unwrap_or_default();
+        let info = studio
+            .store
+            .start(&project_id, &job_id, track, language, mode)?;
         let _ = on_batch.send(Project {
             info: info.clone(),
             cues: vec![],
@@ -179,7 +178,14 @@ async fn transcribe(
         };
         let result = studio
             .engine
-            .transcribe(&info.media, track, &info.language, cancel.clone(), event)
+            .transcribe(
+                &info.media,
+                track,
+                &info.language,
+                mode,
+                cancel.clone(),
+                event,
+            )
             .await;
         let (stage, error) = match result {
             Ok(_) if cancel.is_cancelled() => (Stage::Cancelled, None),
@@ -271,22 +277,33 @@ async fn fork_project(studio: State<'_, Studio>, id: String) -> Response<Project
     let mut next = ProjectInfo::new(info.name, info.media);
     next.track = info.track;
     next.language = info.language;
+    next.recognition_mode = info.recognition_mode;
     Ok(studio.store.create(next, vec![])?)
 }
 
+fn startup_error(error: anyhow::Error) {
+    rfd::MessageDialog::new()
+        .set_title("无法打开 EZ Subtitle")
+        .set_description(format!("{error:#}"))
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+}
+
 pub fn run() {
+    let workspace = match Workspace::open() {
+        Ok(ws) => ws,
+        Err(error) => return startup_error(error),
+    };
+    #[cfg(windows)]
+    workspace.configure_process();
     tauri::Builder::default()
-        .setup(|app| {
-            match Studio::new(app) {
+        .setup(move |app| {
+            match Studio::new(app, workspace) {
                 Ok(studio) => {
                     app.manage(studio);
                 }
                 Err(error) => {
-                    rfd::MessageDialog::new()
-                        .set_title("无法打开 EZ Subtitle")
-                        .set_description(format!("{error:#}"))
-                        .set_level(rfd::MessageLevel::Error)
-                        .show();
+                    startup_error(error);
                     app.handle().exit(1);
                 }
             }

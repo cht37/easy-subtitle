@@ -1,7 +1,7 @@
 //! SQLite is authoritative. Keep inference out of transactions; commit a
 //! stable batch and its provenance together, then notify the webview.
 use crate::{
-    domain::{now_ms, Batch, Cue, Edit, Project, ProjectInfo, Stage},
+    domain::{now_ms, Batch, Cue, Edit, Project, ProjectInfo, RecognitionMode, Stage},
     subtitles::validate,
 };
 use anyhow::{ensure, Context, Result};
@@ -158,6 +158,7 @@ impl Store {
         job: &str,
         track: u32,
         language: String,
+        mode: RecognitionMode,
     ) -> Result<ProjectInfo> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
@@ -169,14 +170,25 @@ impl Store {
         );
         info.track = Some(track);
         info.language = language;
+        info.recognition_mode = mode;
+        info.recognition_device = None;
         info.stage = Stage::Reading;
         info.job_id = Some(job.into());
         info.updated_at = now_ms();
         info.error = None;
         tx.execute(
             "INSERT INTO jobs(id,project,engine,model,track,language,stage,processed_ms)
-            VALUES(?1,?2,'whisper.cpp-b5907','ggml-small+silero-v6.2.0',?3,?4,'reading',0)",
-            params![job, project, track, info.language],
+            VALUES(?1,?2,'whisper.cpp-b5907',?3,?4,?5,'reading',0)",
+            params![
+                job,
+                project,
+                format!(
+                    "{}+silero-v6.2.0",
+                    mode.model_name().trim_end_matches(".bin")
+                ),
+                track,
+                info.language
+            ],
         )?;
         save_info(&tx, &info)?;
         tx.commit()?;
@@ -194,8 +206,22 @@ impl Store {
             .max(batch.processed_ms)
             .min(info.media.duration_ms);
         info.updated_at = now_ms();
-        if batch.language.is_some() {
-            info.detected_language = batch.language
+        if let Some(language) = batch.language {
+            info.detected_language = Some(
+                if info.language == "multi"
+                    && info
+                        .detected_language
+                        .as_ref()
+                        .is_some_and(|l| l != &language)
+                {
+                    "multi".into()
+                } else {
+                    language
+                },
+            );
+        }
+        if batch.device.is_some() {
+            info.recognition_device = batch.device;
         }
         for s in batch.segments {
             tx.execute(

@@ -19,6 +19,7 @@ from acceptance import subtitles
 from playwright.sync_api import expect, sync_playwright
 
 CORRECTION = "边识别边校对 · kept across all batches"
+MODES = {"fast": "基础识别", "dialogue": "对白增强", "film": "影片精识"}
 
 
 def resident_bytes(root):
@@ -31,7 +32,7 @@ def resident_bytes(root):
     return size
 
 
-def verify(pw, work, folder):
+def verify(pw, work, folder, mode):
     media = work / "media"
     media.mkdir()
     film = media / "90 分钟测试片.mp4"
@@ -40,10 +41,15 @@ def verify(pw, work, folder):
     with studio.desktop(pw, work) as (page, pid):
         root = psutil.Process(pid)
         ui, press = page.locator, page.keyboard.press
-        expect(ui(".home-footer")).to_contain_text("本机就绪")
+        expect(ui(".home-footer")).to_contain_text("本机就绪", timeout=20000)
         # Wall time includes WebView bootstrap, CDP connection, status
         # polling and local model integrity checks on a fresh test profile.
         startup = time.monotonic() - launch
+        if MODES[mode] not in ui(".home .recognition").inner_text():
+            ui(".home .recognition").click()
+            page.get_by_role("menuitem", name=MODES[mode]).click()
+            expect(ui(".home-footer")).to_contain_text("本机就绪", timeout=20000)
+        expect(ui(".home .recognition")).to_contain_text(MODES[mode])
         studio.import_file(page, pid, film)
         started = time.monotonic()
         expect(ui(".job-status")).to_be_visible()
@@ -124,6 +130,8 @@ def verify(pw, work, folder):
         print("PASS full desktop recognition, live edit, undo, long seek and matching SRT", flush=True)
     with closing(sqlite3.connect(work / "data" / "studio.sqlite3")) as db:
         assert db.execute("SELECT stage FROM jobs").fetchone() == ("complete",)
+        info = json.loads(db.execute("SELECT info FROM projects").fetchone()[0])
+        assert info["recognitionMode"] == mode and info["recognitionDevice"]
         assert db.execute("SELECT COUNT(*) FROM cues").fetchone()[0] == len(expected)
         assert db.execute("SELECT COUNT(*) FROM segments").fetchone()[0] > 0
     with studio.desktop(pw, work) as (page, _):
@@ -131,27 +139,32 @@ def verify(pw, work, folder):
         expect(page.locator(".export span")).to_have_text(str(len(expected)))
         expect(page.locator(".cue-main").first).to_have_text(original)
         print("PASS desktop restart with all cues", flush=True)
-    return dict(
-        launchToReadySeconds=round(startup, 2),
-        undoToSavedMs=round(undo_ms, 2),
-        firstSeconds=round(first, 2),
-        seconds=round(duration, 2),
-        peakWorkingSetMiB=round(peak / 1048576, 1),
-        cues=len(expected),
-        maxMountedRows=rendered,
-    )
+    return {
+        "mode": mode,
+        "device": info["recognitionDevice"],
+        "launchToReadySeconds": round(startup, 2),
+        "undoToSavedMs": round(undo_ms, 2),
+        "firstSeconds": round(first, 2),
+        "seconds": round(duration, 2),
+        "peakWorkingSetMiB": round(peak / 1048576, 1),
+        "cues": len(expected),
+        "maxMountedRows": rendered,
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("--exe", type=Path)
+    parser.add_argument("--mode", choices=MODES, default="fast", help="Match the long_media.py run")
     args = parser.parse_args()
     if args.exe:
         studio.EXE = args.exe.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="ez-desktop-long-", dir=studio.PROOF) as root:
-        with sync_playwright() as pw:
-            measurement = verify(pw, Path(root), args.folder.resolve())
+    with (
+        tempfile.TemporaryDirectory(prefix="ez-desktop-long-", dir=studio.PROOF) as root,
+        sync_playwright() as pw,
+    ):
+        measurement = verify(pw, Path(root), args.folder.resolve(), args.mode)
     report = json.dumps(measurement, indent=2)
     print(report)
     (args.folder / "desktop.json").write_text(report, encoding="utf8")

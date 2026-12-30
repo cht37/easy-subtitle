@@ -20,9 +20,27 @@ pub struct AudioTrack {
     pub index: u32,
     pub codec: String,
     pub channels: u32,
+    #[serde(default)]
+    pub channel_layout: Option<String>,
     pub language: Option<String>,
     pub title: Option<String>,
     pub is_default: bool,
+}
+
+/// Old drafts used the CPU small model and keep that provenance on reload.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RecognitionMode {
+    #[default]
+    Fast,
+    Dialogue,
+    Film,
+}
+
+impl RecognitionMode {
+    pub fn enhanced(self) -> bool {
+        self != Self::Fast
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -141,6 +159,10 @@ pub struct ProjectInfo {
     pub media: Media,
     pub track: Option<u32>,
     pub language: String,
+    #[serde(default)]
+    pub recognition_mode: RecognitionMode,
+    #[serde(default)]
+    pub recognition_device: Option<String>,
     pub detected_language: Option<String>,
     pub job_id: Option<String>,
     pub stage: Stage,
@@ -159,6 +181,8 @@ impl ProjectInfo {
             track: media.default_track(),
             media,
             language: "auto".into(),
+            recognition_mode: RecognitionMode::Fast,
+            recognition_device: None,
             detected_language: None,
             job_id: None,
             stage: Stage::Waiting,
@@ -180,6 +204,7 @@ pub struct Batch {
     pub stage: Stage,
     pub processed_ms: u64,
     pub language: Option<String>,
+    pub device: Option<String>,
     pub segments: Vec<Segment>,
     pub cues: Vec<Cue>,
 }
@@ -190,6 +215,7 @@ impl Batch {
             stage,
             processed_ms,
             language: None,
+            device: None,
             segments: Vec::new(),
             cues: Vec::new(),
         }

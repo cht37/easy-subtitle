@@ -7,6 +7,7 @@ import {
   joinText,
   linesFor,
   newCue,
+  recognitionModes,
   splitText,
   type Change,
   type CaptionMode,
@@ -14,6 +15,7 @@ import {
   type ModelStatus,
   type Project,
   type ProjectInfo,
+  type RecognitionMode,
   type Sample,
 } from "./domain"
 import { player } from "./player"
@@ -65,6 +67,7 @@ type Studio = {
   translationBusy: boolean
   job: Job | null
   language: string
+  recognitionMode: RecognitionMode
   track: number | null
   loading: string
   saving: boolean
@@ -74,6 +77,20 @@ type Studio = {
   models: ModelStatus | null
   downloading: [number, number] | null
 }
+
+const modeKey = "ez-subtitle.recognitionMode"
+function savedMode(): RecognitionMode | null {
+  try {
+    const mode = localStorage.getItem(modeKey)
+    if (mode && Object.hasOwn(recognitionModes, mode)) return mode as RecognitionMode
+  } catch {
+    // A private WebView can disable local storage.
+  }
+  return null
+}
+const preference = savedMode()
+let chooseInstalled = !preference
+let checking: Promise<ModelStatus | undefined> | undefined
 
 export const useStudio = create<Studio>(() => ({
   project: null,
@@ -103,6 +120,7 @@ export const useStudio = create<Studio>(() => ({
   translationBusy: false,
   job: null,
   language: "auto",
+  recognitionMode: preference ?? "fast",
   track: null,
   loading: "",
   saving: false,
@@ -185,9 +203,36 @@ export async function refresh() {
 }
 export async function models() {
   if (!native) return
-  const status = await api.models()
-  set({ models: status })
-  return status
+  if (checking) return checking
+  const mode = get().recognitionMode
+  // Startup, the consent sheet and an immediate import can share one hash
+  // check. A selection made while it is running supersedes its result.
+  const pending = api.models(recognitionModes[mode].group, chooseInstalled).then((status) => {
+    if (checking !== pending) return
+    const installed = chooseInstalled && status.model === "ggml-large-v3.bin" ? "film" : mode
+    chooseInstalled = false
+    set({ models: status, recognitionMode: installed })
+    return status
+  })
+  checking = pending
+  try {
+    return await pending
+  } finally {
+    if (checking === pending) checking = undefined
+  }
+}
+
+export function chooseRecognition(mode: RecognitionMode, check = true) {
+  if (get().downloading || get().loading || get().job) return
+  chooseInstalled = false
+  checking = undefined
+  try {
+    localStorage.setItem(modeKey, mode)
+  } catch {
+    // The in-memory choice still works for this session.
+  }
+  set({ recognitionMode: mode, models: null, alert: "" })
+  if (check) void models().catch(fail)
 }
 
 function enter(project: Project) {
@@ -285,7 +330,9 @@ export async function prepare() {
   try {
     const status = await models()
     set({ loading: "" })
-    if (status?.missingBytes) {
+    if (!status) return
+    const mode = get().recognitionMode
+    if (status.missingBytes) {
       dialog("prepare")
       return
     }
@@ -299,7 +346,7 @@ export async function prepare() {
       projectId = current.info.id
     set({ modal: null, job: { id, projectId, stopping: false }, language, track, alert: "" })
     try {
-      const done = await api.start(projectId, id, track, language, (delta) => {
+      const done = await api.start(projectId, id, track, language, mode, (delta) => {
         const { project, job } = get()
         if (
           !project ||
@@ -342,11 +389,12 @@ export async function prepare() {
 }
 
 export async function download() {
-  if (get().downloading) return
+  if (get().downloading || !get().models?.missingBytes) return
   const resume = get().modal === "prepare"
+  const group = recognitionModes[get().recognitionMode].group
   set({ downloading: [0, get().models?.missingBytes ?? 0], alert: "" })
   try {
-    const ok = await api.download((progress) => set({ downloading: progress }))
+    const ok = await api.download((progress) => set({ downloading: progress }), group)
     if (ok) {
       await models()
       set({ downloading: null, modal: null })

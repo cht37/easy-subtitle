@@ -50,7 +50,10 @@ def unpack_archive(work):
         if p.is_file() and p.suffix.lower() in (".exe", ".dll", ".md", ".txt")
     }
     assert "translation/ez-translate-worker.exe" in sources
-    assert not any("server" in name or "rpc" in name for name in sources if name.startswith("translation/"))
+    assert "speech/ez-speech-worker.exe" in sources
+    assert "speech/vulkan/ggml-vulkan.dll" in sources
+    assert "nlohmann-json-LICENSE.txt" in sources
+    assert not any("server" in name or "rpc" in name for name in sources)
     entries = {f"runtime/{name}": path for name, path in sources.items()}
     entries[EXE] = PORTABLE / EXE
     entries["README.txt"] = ROOT / "docs" / "WINDOWS.txt"

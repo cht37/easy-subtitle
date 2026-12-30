@@ -2,6 +2,8 @@
 
 Use --speech after preparing the ja_jp fixture with recorded_speech.py.
 Use --model only for a previously approved, locally installed Hy-MT2 model.
+Use --batch with the recognized Japanese SRT to test stop, reopen and resume.
+Use --mandarin-batch with a Mandarin SRT to exercise the other direction.
 This script never authorizes downloads or touches the user's project database.
 """
 
@@ -11,6 +13,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -196,7 +199,7 @@ def verify_paired_movie(pw, work):
     )
 
 
-def verify_speech(pw, work, speech):
+def verify_speech(pw, work, speech, translate=False, film=False):
     root = work / "日本語 音声"
     root.mkdir()
     media = root / "日本語の音声.mp4"
@@ -216,15 +219,37 @@ def verify_speech(pw, work, speech):
         media,
     )
     assert list(root.iterdir()) == [media]
-    with desktop(pw, root) as (page, pid):
+    # Exercise the user's persistent workspace path with no directory overrides.
+    weights = root / "data" / "models"
+    weights.mkdir(parents=True)
+    recognizer = "ggml-large-v3" if film else "ggml-small"
+    names = [recognizer + ".bin", "ggml-silero-v6.2.0.bin"]
+    if translate:
+        names.append(MODEL)
+    for name in names:
+        try:
+            (weights / name).hardlink_to(studio.MODELS / name)
+        except OSError:
+            shutil.copyfile(studio.MODELS / name, weights / name)
+    with desktop(pw, root, workspace_file=True) as (page, pid):
         ui = page.locator
-        expect(ui(".home-footer")).to_contain_text("本机就绪")
+        expect(ui(".home-footer")).to_contain_text("本机就绪", timeout=20000)
+        if film:
+            expect(ui(".home .recognition")).to_contain_text("影片精识")
         ui(".home .language").click()
         page.get_by_role("menuitem", name="日语").click()
         expect(ui(".home .language")).to_contain_text("日语")
         ui(".home .drop-target").click()
         file_dialog(page, pid, media)
         expect(ui(".project-tab strong")).to_have_text(media.stem)
+        for _ in range(100):
+            if list((root / "data" / "temp").glob("ez-subtitle-job-*")):
+                break
+            page.wait_for_timeout(50)
+        else:
+            raise AssertionError("No transcription job in the project temp directory")
+        assert not list((root / "temp").iterdir())
+        assert {p.name for p in weights.iterdir()} == set(names)
         job_done(page)
         expect(ui(".cue-main").first).to_contain_text("インターネット")
         ui(".editbar button[title='切换音轨或重新识别']").click()
@@ -240,11 +265,36 @@ def verify_speech(pw, work, speech):
         ui(".dialog .solid").click()
         file_dialog(page, pid, out)
         expect(ui(".notice")).to_contain_text(str(out))
-        assert len(subtitles(out)) >= 2
+        source = subtitles(out)
+        assert len(source) >= 2
+        if translate:
+            n = len(source)
+            button(page, f"翻译全部 {n} 句").click()
+            expect(ui(".mt-heading b")).to_have_text(f"{n} / {n} 句", timeout=180000)
+            expect(ui(".mt-panel .translated")).to_contain_text(re.compile(r"互联网|网络|因特网"))
+            page.keyboard.press("Control+e")
+            ui(".export-form select").first.select_option("both")
+            expect(ui(".export-preview")).to_contain_text(source[0][2])
+            screenshot(page, "speech-ja-zh-export")
+            bilingual = root / "日语原声 · 中日双语.srt"
+            ui(".dialog .solid").click()
+            file_dialog(page, pid, bilingual)
+            expect(ui(".notice")).to_contain_text(str(bilingual))
+            result = subtitles(bilingual)
+            for row, original in zip(result, source, strict=True):
+                assert row[:2] == original[:2]
+                assert row[2].endswith("\n" + original[2])
+                translation = row[2].removesuffix("\n" + original[2])
+                assert translation.strip() and translation != original[2]
+            shutil.copyfile(bilingual, studio.PROOF / "speech.ja-zh.srt")
+            print(f"PASS actual Japanese audio → Whisper → Hy-MT2 → {n} timed bilingual cues", flush=True)
     with closing(sqlite3.connect(root / "data" / "studio.sqlite3")) as db:
-        assert db.execute("SELECT language FROM jobs").fetchone()[0] == "ja"
+        assert db.execute("SELECT language, model FROM jobs").fetchone() == (
+            "ja",
+            recognizer + "+silero-v6.2.0",
+        )
     print(
-        "PASS local Whisper Japanese speech, selected language, track metadata, translation target and SRT",
+        "PASS project temp, clean shutdown, local Whisper Japanese speech, track metadata and SRT",
         flush=True,
     )
 
@@ -292,19 +342,84 @@ def verify_model(pw, work):
             print("PASS offline model", target, [row[2] for row in result], flush=True)
 
 
+def verify_batch(pw, work, source_srt, language="ja"):
+    target = "zh" if language == "ja" else "ja"
+    root = work / f"长稿 · 恢复翻译 {language}"
+    root.mkdir()
+    original = root / f"{language}.srt"
+    shutil.copyfile(source_srt, original)
+    source = subtitles(original)
+    total = len(source)
+    assert total >= 10
+    start = time.monotonic()
+    with desktop(pw, root) as (page, pid):
+        ui = page.locator
+        import_file(page, pid, original)
+        expect(ui(".cue-main").first).to_have_text(source[0][2])
+        panel(page, target)
+        button(page, f"翻译全部 {total} 句").click()
+        expect(ui(".mt-task .progress-label")).to_contain_text("正在翻译", timeout=90000)
+        button(page, "停止并保留已译").click()
+        expect(ui(".mt-task")).to_have_count(0, timeout=30000)
+        done = int(ui(".mt-heading b").inner_text().split("/")[0])
+        assert 0 < done < total
+        first = ui(".mt-panel .translated").inner_text()
+        assert first.strip()
+    with desktop(pw, root) as (page, pid):
+        ui = page.locator
+        ui(".open-recent").first.click()
+        panel(page, target)
+        expect(ui(".mt-heading b")).to_have_text(f"{done} / {total} 句")
+        expect(ui(".mt-panel .translated")).to_have_text(first)
+        button(page, f"补译缺失的 {total - done} 句").click()
+        expect(ui(".mt-task")).to_be_visible()
+        expect(ui(".mt-task")).to_have_count(0, timeout=max(180000, total * 8000))
+        expect(ui(".mt-heading b")).to_have_text(f"{total} / {total} 句")
+        expect(ui(".mt-panel .translated")).to_have_text(first)
+        screenshot(page, f"hy-mt2-batch-{target}")
+        page.keyboard.press("Control+e")
+        ui(".export-form select").first.select_option("sourceFirst")
+        out = root / "原文与译文.srt"
+        ui(".dialog .solid").click()
+        file_dialog(page, pid, out)
+        expect(ui(".notice")).to_contain_text(str(out))
+        result = subtitles(out)
+        for row, ref in zip(result, source, strict=True):
+            assert row[:2] == ref[:2] and row[2].startswith(ref[2] + "\n")
+            assert row[2].removeprefix(ref[2]).strip()
+        assert original.read_bytes() == source_srt.read_bytes()
+        shutil.copyfile(out, studio.PROOF / f"batch.{language}-{target}.srt")
+        print(
+            f"PASS {language} → {target}, kept {done} translations on stop, reopened, completed {total} bilingual cues "
+            f"with unchanged source and timing in {time.monotonic() - start:.1f}s",
+            flush=True,
+        )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--speech", type=Path)
+    parser.add_argument("--film", action="store_true", help="Use the installed large-v3 for --speech")
     parser.add_argument("--model", action="store_true")
+    parser.add_argument("--batch", type=Path)
+    parser.add_argument("--mandarin-batch", type=Path)
     args = parser.parse_args()
+    if (args.batch or args.mandarin_batch) and not args.model:
+        parser.error("batch translation requires --model")
     if args.exe:
         studio.EXE = args.exe.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="ez-translation-", dir=ROOT / "output" / "playwright") as tmp:
-        with sync_playwright() as pw:
-            verify_without_download(pw, Path(tmp))
-            verify_paired_movie(pw, Path(tmp))
-            if args.speech:
-                verify_speech(pw, Path(tmp), args.speech.resolve(strict=True))
-            if args.model:
-                verify_model(pw, Path(tmp))
+    with (
+        tempfile.TemporaryDirectory(prefix="ez-translation-", dir=ROOT / "output" / "playwright") as tmp,
+        sync_playwright() as pw,
+    ):
+        verify_without_download(pw, Path(tmp))
+        verify_paired_movie(pw, Path(tmp))
+        if args.speech:
+            verify_speech(pw, Path(tmp), args.speech.resolve(strict=True), args.model, args.film)
+        if args.model:
+            verify_model(pw, Path(tmp))
+        if args.batch:
+            verify_batch(pw, Path(tmp), args.batch.resolve(strict=True))
+        if args.mandarin_batch:
+            verify_batch(pw, Path(tmp), args.mandarin_batch.resolve(strict=True), "zh")

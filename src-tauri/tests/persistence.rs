@@ -1,11 +1,11 @@
 use ez_subtitle::{
-    domain::{AudioTrack, Batch, Cue, Edit, Media, ProjectInfo, Segment, Stage},
+    domain::{AudioTrack, Batch, Cue, Edit, Media, ProjectInfo, RecognitionMode, Segment, Stage},
     store::Store,
 };
 use std::path::Path;
 
-fn pending(db: &Store) -> String {
-    let info = ProjectInfo::new(
+fn new_draft() -> ProjectInfo {
+    ProjectInfo::new(
         "中文 影片".into(),
         Media {
             path: Some("some.mp4".into()),
@@ -20,14 +20,63 @@ fn pending(db: &Store) -> String {
                 language: Some("zh".into()),
                 title: None,
                 channels: 2,
+                channel_layout: None,
                 is_default: true,
             }],
         },
-    );
+    )
+}
+
+fn pending(db: &Store) -> String {
+    let info = new_draft();
     let id = info.id.clone();
     db.create(info, vec![]).unwrap();
-    db.start(&id, "current", 2, "auto".into()).unwrap();
+    db.start(&id, "current", 2, "auto".into(), RecognitionMode::Fast)
+        .unwrap();
     id
+}
+
+#[test]
+fn older_drafts_keep_their_track_and_original_recognizer() {
+    let mut legacy = serde_json::to_value(new_draft()).unwrap();
+    let info = legacy.as_object_mut().unwrap();
+    assert!(info.remove("recognitionMode").is_some());
+    info.remove("recognitionDevice");
+    info["media"]["tracks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("channelLayout");
+    let project: ProjectInfo = serde_json::from_value(legacy).unwrap();
+    assert_eq!(project.recognition_mode, RecognitionMode::Fast);
+    assert!(project.recognition_device.is_none());
+    assert_eq!(project.media.tracks[0].index, 2);
+    assert!(project.media.tracks[0].channel_layout.is_none());
+}
+
+#[test]
+fn keeps_mixed_language_and_records_cpu_failover() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(&dir.path().join("film.sqlite")).unwrap();
+    let id = db.create(new_draft(), vec![]).unwrap().info.id;
+    db.start(&id, "film", 2, "multi".into(), RecognitionMode::Film)
+        .unwrap();
+    for (at, language, device, expected) in [
+        (100, "ja", Some("Vulkan"), "ja"),
+        (2300, "zh", Some("CPU"), "multi"),
+        (4800, "ja", None, "multi"),
+    ] {
+        let mut next = batch(at, language);
+        next.language = Some(language.into());
+        next.device = device.map(String::from);
+        db.append(&id, "film", next).unwrap();
+        assert_eq!(
+            db.info(&id).unwrap().detected_language.as_deref(),
+            Some(expected)
+        );
+    }
+    let info = db.info(&id).unwrap();
+    assert_eq!(info.recognition_mode, RecognitionMode::Film);
+    assert_eq!(info.recognition_device.as_deref(), Some("CPU"));
 }
 
 fn batch(start: u64, text: &str) -> Batch {
@@ -90,7 +139,9 @@ fn stable_batch_cancellation_and_restart() {
         )
         .unwrap();
     assert_eq!(raw, "红色");
-    assert!(db.start(&id, "some", 2, "zh".into()).is_err());
+    assert!(db
+        .start(&id, "some", 2, "zh".into(), RecognitionMode::Film)
+        .is_err());
     db.remove(&id).unwrap();
     assert!(db.list().unwrap().is_empty());
 }

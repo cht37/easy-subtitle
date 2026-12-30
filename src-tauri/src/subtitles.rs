@@ -252,6 +252,7 @@ pub fn write_atomic(
     text: &str,
     format: Format,
     replace: bool,
+    scratch: &Path,
 ) -> Result<()> {
     ensure!(!text.trim().is_empty(), "没有可以导出的字幕");
     ensure!(
@@ -260,6 +261,9 @@ pub fn write_atomic(
         "扩展名必须是 .{}",
         format.extension()
     );
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        ensure!(dir.is_dir(), "无法在此目录保存，请检查目标文件夹");
+    }
     if path.exists() {
         if let Some(source) = source {
             if path.canonicalize()?
@@ -273,22 +277,14 @@ pub fn write_atomic(
         ensure!(replace, "文件已存在，请确认覆盖或另选位置");
         ensure!(path.is_file(), "目标不是文件，请另选保存位置");
     }
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(dir)
-        .context("无法在此目录保存，请检查写入权限或更换位置")?;
+    let mut file = tempfile::Builder::new()
+        .prefix("ez-subtitle-export-")
+        .tempfile_in(scratch)
+        .context("无法在工作区写入字幕，请检查临时目录权限")?;
     file.write_all(text.as_bytes())
         .context("写入失败，请检查可用空间")?;
     file.as_file_mut().sync_all()?;
-    if replace {
-        file.persist(path)
-    } else {
-        file.persist_noclobber(path)
-    }
-    .context("无法保存，请关闭占用此文件的程序或更换位置")?;
-    Ok(())
+    crate::workspace::publish(file, path, replace)
 }
 
 #[cfg(test)]
@@ -377,13 +373,28 @@ mod tests {
     #[test]
     fn cannot_overwrite_without_consent() {
         let dir = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
         let path = dir.path().join("测试 中文.srt");
-        write_atomic(&path, None, "旧", Format::Srt, false).unwrap();
-        assert!(write_atomic(&path, None, "错", Format::Srt, false).is_err());
-        assert!(write_atomic(&path, Some(&path), "错", Format::Srt, true).is_err());
+        let save = |source, text, replace| {
+            write_atomic(&path, source, text, Format::Srt, replace, temp.path())
+        };
+        assert!(write_atomic(
+            &path,
+            None,
+            "错",
+            Format::Srt,
+            false,
+            &dir.path().join("missing")
+        )
+        .is_err());
+        assert!(!path.exists());
+        save(None, "旧", false).unwrap();
+        assert!(save(None, "错", false).is_err());
+        assert!(save(Some(&path), "错", true).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "旧");
-        write_atomic(&path, None, "新", Format::Srt, true).unwrap();
+        save(None, "新", true).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "新");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 }

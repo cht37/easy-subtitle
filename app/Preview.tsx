@@ -11,7 +11,15 @@ import {
 } from "lucide-react"
 import { api, native, samples, source } from "./api"
 import { Button, useSize } from "./controls"
-import { clock, isActive, languages, linesFor, textLanguage, type ProjectInfo } from "./domain"
+import {
+  clock,
+  isActive,
+  languages,
+  linesFor,
+  recognitionModes,
+  textLanguage,
+  type ProjectInfo,
+} from "./domain"
 import { player, useClock } from "./player"
 import { cancel, dialog, editCue, get, prepare, useStudio } from "./studio"
 
@@ -20,11 +28,18 @@ function Status({ info }: { info: ProjectInfo }) {
   const { stage, processedMs, media } = info
   const label = stage === "reading" ? "读取音轨" : stage === "composing" ? "生成字幕" : "识别语音"
   const language = info.detectedLanguage
+  const mode = info.recognitionMode ?? "fast"
+  const profile = recognitionModes[mode]
+  const device = info.recognitionDevice
+  const accelerator = device?.startsWith("CPU") ? "CPU" : "GPU"
+  const progress = mode !== "fast" ? profile.label + " · " + (device ? accelerator : label) : label
   if (job || isActive(stage))
     return (
       <div className="job-status" role="status">
         <AudioLines size={17} />
-        <span>{job?.stopping ? "正在取消" : label}</span>
+        <span title={[label, "Whisper " + profile.model, device].filter(Boolean).join(" · ")}>
+          {job?.stopping ? "正在取消" : progress}
+        </span>
         {language && <span className="job-lang">{languages[language] ?? language}</span>}
         <span className="job-time">
           {clock(processedMs, 0)} / {clock(media.durationMs, 0)}

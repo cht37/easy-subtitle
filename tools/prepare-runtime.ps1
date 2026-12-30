@@ -7,17 +7,20 @@ $ffmpeg = 'ffmpeg-8.1.1-essentials_build'
 $whisper = 'b5907'
 $llama = 'b13368'
 $translator = Join-Path $runtime 'translation'
+$speech = Join-Path $runtime 'speech'
+$speechSrc = Join-Path $PSScriptRoot 'speech'
 $translationSrc = Join-Path $PSScriptRoot 'translation'
 $worker = Join-Path $translator 'ez-translate-worker.exe'
 $headers = Join-Path $Cache "headers-$llama"
 $stamp = "$ffmpeg-$whisper"
 $marker = Join-Path $runtime $stamp
-$fingerprint = "$stamp-$llama-" + ((Get-ChildItem -File -LiteralPath $translationSrc | Sort-Object Name | Get-FileHash).Hash -join '-')
-New-Item -Force -ItemType Directory -Path $runtime, $Cache, $headers, $translator | Out-Null
+$fingerprint = "$stamp-$llama-" + ((Get-ChildItem -File -LiteralPath $translationSrc,$speechSrc,$PSCommandPath | Sort-Object FullName | Get-FileHash).Hash -join '-')
+New-Item -Force -ItemType Directory -Path $runtime, $Cache, $headers, $translator, $speech | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'docs\THIRD_PARTY.md') -Destination $runtime -Force
 Get-ChildItem "$repo\assets\*-OFL.txt", "$repo\assets\*-LICENSE.txt", "$PSScriptRoot\licenses\*-LICENSE.txt" | Copy-Item -Destination $runtime -Force
 $required = @('whisper-cli.exe', 'whisper-vad-speech-segments.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu-x64.dll', 'ffmpeg.exe', 'ffprobe.exe')
 $required += 'translation\ez-translate-worker.exe', 'translation\ggml.dll', 'translation\llama.dll', 'translation\ggml-base.dll', 'translation\ggml-cpu-x64.dll', 'translation\libomp.dll', 'translation\llama-LICENSE.txt', 'translation\LLVM-OpenMP-LICENSE.txt'
+$required += 'speech\ez-speech-worker.exe', 'speech\ggml.dll', 'speech\ggml-base.dll', 'speech\ggml-cpu-x64.dll', 'speech\libomp.dll', 'speech\vulkan\ggml-vulkan.dll', 'speech\llama-LICENSE.txt', 'speech\LLVM-OpenMP-LICENSE.txt'
 if ((Test-Path -LiteralPath $marker) -and ((Get-Content -LiteralPath $marker -TotalCount 1) -eq $fingerprint) -and !($required | Where-Object { !(Test-Path -LiteralPath (Join-Path $runtime $_)) })) {
     Write-Host "Runtime ready ($stamp)"
     exit 0
@@ -53,7 +56,7 @@ function Copy-VerifiedRuntime([string]$Name, [string]$Url, [string]$Hash, [strin
 Copy-VerifiedRuntime $ffmpeg "https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/$ffmpeg.zip" '6f58ce889f59c311410f7d2b18895b33c03456463486f3b1ebc93d97a0f54541' '^(ffmpeg\.exe|ffprobe\.exe|LICENSE|README\.txt)$'
 Copy-VerifiedRuntime $whisper "https://github.com/ggml-org/whisper.cpp/releases/download/$whisper/whisper-bin-x64.zip" 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b' '^(whisper-cli\.exe|whisper-vad-speech-segments\.exe|whisper\.dll|ggml[\w-]*\.dll)$'
 
-# Keep the two ggml ABIs in separate directories. Do not package llama-server,
+# Keep ggml builds in separate directories. Do not package llama-server,
 # RPC, network tools or model weights. Build our pipe-only worker against the
 # exact same release's headers and C exports.
 Copy-VerifiedRuntime "llama-$llama" "https://github.com/ggml-org/llama.cpp/releases/download/$llama/llama-$llama-bin-win-cpu-x64.zip" '6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f' '^((llama|ggml|ggml-base|ggml-cpu-[\w-]+|libomp)\.dll|LICENSE-LLVM-OpenMP)$' $translator
@@ -87,6 +90,7 @@ try {
     & cl.exe /nologo /utf-8 /O2 /std:c++17 /MD /EHsc /W4 /I. "$translationSrc\worker.cpp" "/Fe:$worker" /link llama.lib ggml.lib
     if ($LASTEXITCODE) { throw 'Failed to build the translation worker.' }
 } finally { Pop-Location }
+& "$speechSrc\build.ps1" -Cache $Cache -Headers $headers -OutDir $speech -Runtime $runtime -Whisper $whisper -Ggml $llama
 if (!(Test-Path (Join-Path $runtime 'vcomp140.dll'))) {
     Write-Warning 'Microsoft Visual C++ x64 Redistributable is required on the target machine.'
 }

@@ -30,9 +30,20 @@ from playwright.sync_api import expect, sync_playwright
 PROOF = ROOT / "output" / "playwright"
 PROOF.mkdir(parents=True, exist_ok=True)
 EXE = TARGET / "debug" / "ez-subtitle.exe"
-MODELS = Path(
-    os.getenv("EZ_MODEL_DIR", Path(os.environ["LOCALAPPDATA"]) / "com.ezsubtitle.studio" / "models")
-)
+
+
+def model_directory():
+    if "EZ_MODEL_DIR" in os.environ:
+        return Path(os.environ["EZ_MODEL_DIR"])
+    data = Path(os.environ["LOCALAPPDATA"]) / "com.ezsubtitle.studio"
+    if "EZ_SUBTITLE_DATA_DIR" in os.environ:
+        data = Path(os.environ["EZ_SUBTITLE_DATA_DIR"])
+    elif (data / "workspace.txt").exists():
+        data = Path((data / "workspace.txt").read_text("utf-8-sig").strip())
+    return data / "models"
+
+
+MODELS = model_directory()
 sys.stdout.reconfigure(encoding="utf8")
 
 
@@ -108,7 +119,7 @@ def answer_overwrite(page, pid, replace):
 
 
 @contextmanager
-def desktop(pw, work, missing=False):
+def desktop(pw, work, missing=False, *, workspace_file=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -117,12 +128,26 @@ def desktop(pw, work, missing=False):
     env = dict(
         os.environ,
         EZ_SUBTITLE_DATA_DIR=str(work / "data"),
+        EZ_TEMP_DIR=str(tmp),
         TEMP=str(tmp),
         TMP=str(tmp),
         EZ_MODEL_DIR=str(work / "测试用户" / "模型" if missing else MODELS),
         WEBVIEW2_USER_DATA_FOLDER=str(work / "profile"),
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --mute-audio",
     )
+    profile = work / "profile"
+    if workspace_file:
+        # Launch like Explorer with a private Windows profile. The old OS temp
+        # directory must stay empty even while real workers are processing.
+        profile = work / "data"
+        profile.mkdir(exist_ok=True)
+        settings = work / "local" / "com.ezsubtitle.studio"
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "workspace.txt").write_text(str(profile), encoding="utf-8-sig")
+        env["LOCALAPPDATA"] = str(settings.parent)
+        for key in ("EZ_SUBTITLE_DATA_DIR", "EZ_TEMP_DIR", "EZ_MODEL_DIR", "WEBVIEW2_USER_DATA_FOLDER"):
+            env.pop(key, None)
+        env["TMPDIR"] = str(tmp)
     if EXE.parent.name != "debug":
         # Neither a local FFmpeg on PATH nor any build tools should mask packaging errors.
         env["PATH"] = os.pathsep.join(
@@ -172,6 +197,11 @@ def desktop(pw, work, missing=False):
             ),
         )
         expect(page.locator(".home")).to_be_visible()
+        if workspace_file:
+            assert (profile / "EBWebView").is_dir()
+            assert (profile / "studio.sqlite3").is_file()
+            assert list((profile / "temp").glob("ez-subtitle-preview-*"))
+            assert not list(tmp.iterdir())
         yield page, proc.pid
         assert not errors, errors
     except Exception:
@@ -195,11 +225,14 @@ def desktop(pw, work, missing=False):
             proc.wait()
         # The WebView2 utility process may release the profile after the host.
         for _ in range(40):
-            if not (work / "profile" / "EBWebView" / "lockfile").exists():
+            if not (profile / "EBWebView" / "lockfile").exists():
                 break
             time.sleep(0.1)
         if not sys.exc_info()[0]:
             assert not list(tmp.glob("ez-subtitle-*")), list(tmp.glob("ez-subtitle-*"))
+            if workspace_file:
+                assert not list(tmp.iterdir()), list(tmp.iterdir())
+                assert not list((profile / "temp").glob("ez-subtitle-*"))
 
 
 def import_file(page, pid, path):

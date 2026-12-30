@@ -495,8 +495,19 @@ button:not(:disabled):active {
   height: 50px;
   padding-inline: 8px 0;
 }
-.language {
-  gap: 12px;
+.drop-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.language,
+.recognition {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.recognition svg,
+.language svg {
+  color: var(--quiet);
 }
 .sample-card {
   display: flex;

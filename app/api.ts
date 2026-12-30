@@ -1,6 +1,15 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import type { Edit, ExportOptions, ModelStatus, Project, ProjectInfo, Sample } from "./domain"
+import type {
+  Edit,
+  ExportOptions,
+  ModelGroup,
+  ModelStatus,
+  Project,
+  ProjectInfo,
+  RecognitionMode,
+  Sample,
+} from "./domain"
 import type { TranslationProgress, TranslationRequest, TranslationReport } from "./translation"
 import colorVideo from "../assets/color.mp4"
 import iceVideo from "../assets/iceland.mp4"
@@ -60,8 +69,9 @@ const browser = () => import("./browser")
 export const api = {
   pick: () => invoke<string[]>("pick_files"),
   importFiles: (paths: string[]) => invoke<Project>("import_files", { paths }),
-  models: (group: "speech" | "translation" = "speech") => invoke<ModelStatus>("model_status", { group }),
-  download: (progress: (p: [number, number]) => void, group: "speech" | "translation" = "speech") => {
+  models: (group: ModelGroup = "speech", preferFilm = false) =>
+    invoke<ModelStatus>("model_status", { group, preferFilm }),
+  download: (progress: (p: [number, number]) => void, group: ModelGroup = "speech") => {
     const onProgress = new Channel<[number, number]>(progress)
     return invoke<boolean>("prepare_models", { group, onProgress })
   },
@@ -86,10 +96,11 @@ export const api = {
     jobId: string,
     track: number,
     language: string,
+    mode: RecognitionMode,
     receive: (delta: Project) => void,
   ) => {
     const onBatch = new Channel<Project>(receive)
-    return invoke<Project>("transcribe", { projectId, jobId, track, language, onBatch })
+    return invoke<Project>("transcribe", { projectId, jobId, track, language, mode, onBatch })
   },
   stop: (id: string) => invoke<boolean>("cancel_task", { id }),
   listen: async (projectId: string, track: number, atMs: number) =>
