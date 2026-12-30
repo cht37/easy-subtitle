@@ -85,6 +85,9 @@ impl SpeechSession {
         let device = &self.worker.as_ref()?.device;
         Some(match device.as_str() {
             "CPU" if self.retried => "CPU · 显卡处理失败，已重试".into(),
+            #[cfg(target_os = "macos")]
+            "CPU" if self.gpu => "CPU · Metal 不可用或可用内存不足".into(),
+            #[cfg(not(target_os = "macos"))]
             "CPU" if self.gpu => "CPU · 无可用独显或显存不足".into(),
             _ => device.clone(),
         })

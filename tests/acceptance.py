@@ -1,7 +1,7 @@
 """Exercise the shipping local pipeline on new H.264/AAC files. No subtitle inputs.
 
 Run after npm run runtime and cargo build --no-default-features --features cli
-from the src-tauri manifest on Windows. The local Windows TTS voices are used
+from the src-tauri manifest on Windows or macOS. Local TTS voices are used
 only to make deterministic test inputs, outside the media import directory.
 """
 
@@ -21,9 +21,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "src-tauri" / "target"))
-FFMPEG = ROOT / "src-tauri" / "runtime" / "ffmpeg.exe"
-FFPROBE = FFMPEG.with_name("ffprobe.exe")
-CLI = TARGET / "debug" / "ez-transcribe.exe"
+SUFFIX = ".exe" if os.name == "nt" else ""
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+H264 = "h264_videotoolbox" if sys.platform == "darwin" else "libx264"
+FFMPEG = ROOT / "src-tauri" / "runtime" / ("ffmpeg" + SUFFIX)
+FFPROBE = FFMPEG.with_name("ffprobe" + SUFFIX)
+CLI = TARGET / "debug" / ("ez-transcribe" + SUFFIX)
 
 
 def run(*args, ok=True, timeout=120):
@@ -33,7 +36,7 @@ def run(*args, ok=True, timeout=120):
         timeout=timeout,
         encoding="utf-8",
         errors="replace",
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=NO_WINDOW,
     )
     if ok != (proc.returncode == 0):
         raise AssertionError(f"{args[0]} returned {proc.returncode}\n{proc.stdout}\n{proc.stderr[-1200:]}")
@@ -45,6 +48,10 @@ def ff(*args):
 
 
 def speak(path, content, zh=False):
+    if sys.platform == "darwin":
+        voice = "Tingting" if zh else "Samantha"
+        run("/usr/bin/say", "-v", voice, "--file-format=WAVE", "--data-format=LEI16@22050", "-o", path, content)
+        return
     # Text passed to PowerShell and SAPI never comes from a user file.
     code = """
     $ErrorActionPreference='Stop'
@@ -74,7 +81,7 @@ def video(path, audio, duration=14, offset=0, tags=("eng", "zho")):
             f"-disposition:a:{i}",
             "default" if i == len(audio) - 1 else "0",
         ]
-    ff(*args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", duration, path)
+    ff(*args, "-c:v", H264, "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", duration, path)
 
 
 def make_fixtures(work):
@@ -182,7 +189,7 @@ def player_check(film, target):
             timeout=25,
             encoding="utf8",
             errors="replace",
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=NO_WINDOW,
         )
         assert proc.returncode == 0 and "fontselect:" in proc.stderr, proc.stderr[-600:]
         print("PASS FFplay loaded and rendered the SRT", flush=True)

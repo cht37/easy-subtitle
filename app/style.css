@@ -3,7 +3,7 @@
 
 /* Prefer Japanese glyph variants when the language fonts are installed. */
 [lang="ja"] {
-  font-family: "Geist", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans SC", sans-serif;
+  font-family: "Geist", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans SC", sans-serif;
 }
 
 :root {
@@ -230,6 +230,52 @@ button:not(:disabled):active {
   padding-left: var(--pad);
   flex: none;
   gap: 6px;
+}
+/* The native buttons and the title share a fixed centre, including at
+   compact window heights. Keep in sync with trafficLightPosition. */
+.macos {
+  --top: 58px;
+}
+.macos .titlebar {
+  padding-left: 84px;
+}
+.macos .brand,
+.macos .project-tab {
+  height: 34px;
+  align-self: center;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 14px;
+  gap: 8px;
+}
+.macos .project-tab strong {
+  font-weight: 600;
+}
+.macos .project-tab svg {
+  margin-left: 0;
+}
+.macos .brand:hover,
+.macos .project-tab:hover {
+  background: var(--hover);
+}
+.macos .home-button {
+  margin-right: 0;
+}
+.macos .new-project {
+  height: 32px;
+  padding-inline: 10px;
+  border: none;
+  border-radius: 7px;
+  color: var(--quiet);
+  gap: 5px;
+}
+.macos kbd {
+  font-family: -apple-system, system-ui, sans-serif;
+}
+.macos .expanded .job-status {
+  left: 92px;
 }
 .has-project .titlebar {
   background: linear-gradient(90deg, #242224, #292324 26%, #201f21);

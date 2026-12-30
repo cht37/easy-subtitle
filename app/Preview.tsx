@@ -21,7 +21,8 @@ import {
   type ProjectInfo,
 } from "./domain"
 import { player, useClock } from "./player"
-import { cancel, dialog, editCue, get, prepare, useStudio } from "./studio"
+import { isMac } from "./platform"
+import { cancel, dialog, editCue, fail, get, prepare, useStudio } from "./studio"
 
 function Status({ info }: { info: ProjectInfo }) {
   const job = useStudio((s) => s.job)
@@ -116,6 +117,47 @@ function Overlay() {
   )
 }
 
+// The editor remounts for every project. Ignore old completions and release
+// both an in-flight encode and a finished file when leaving the editor.
+function useCompatiblePreview(projectId: string) {
+  const job = useRef("")
+  const [url, setUrl] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  function release() {
+    const id = job.current
+    job.current = ""
+    if (id) void api.releasePreview(id).catch(fail)
+  }
+  useEffect(() => release, [])
+
+  async function toggle() {
+    if (job.current) {
+      release()
+      setBusy(false)
+      return
+    }
+    player.pause()
+    const id = crypto.randomUUID()
+    job.current = id
+    setBusy(true)
+    try {
+      const copy = await api.compatiblePreview(projectId, id)
+      if (job.current !== id) return
+      player.pause()
+      useClock.setState({ error: "" })
+      setUrl(copy)
+      setBusy(false)
+    } catch (error) {
+      if (job.current !== id) return
+      job.current = ""
+      setBusy(false)
+      fail(error)
+    }
+  }
+  return { url, busy, toggle }
+}
+
 export function Preview() {
   const info = useStudio((s) => s.project!.info)
   const { media } = info
@@ -133,9 +175,11 @@ export function Preview() {
   const original = source(info)
   const [sampleUrl, setSampleUrl] = useState("")
   const embedded = native && !!media.sample
-  const src = embedded ? sampleUrl : original
+  const copy = useCompatiblePreview(info.id)
+  const src = embedded ? sampleUrl : copy.url || original
+  const canConvert = native && isMac && !!media.path && !copy.url
   useEffect(() => {
-    // WebView2 cannot seek inside the Tauri HTML bundle. Only the two short
+    // For reliable seeking inside the Tauri HTML bundle, the two short
     // built-in samples need a local blob URL. External videos use byte ranges.
     if (!embedded) return
     let active = true,
@@ -205,7 +249,9 @@ export function Preview() {
               onLoadedMetadata={(e) => player.ready(e.currentTarget)}
               onError={() =>
                 player.unavailable(
-                  "无法播放画面，请确认原片仍在原位置，或改用 H.264 / AAC 的 MP4。字幕仍可编辑导出。",
+                  canConvert
+                    ? "系统无法直接播放此素材。兼容预览会占用临时空间，离开项目后自动清理。"
+                    : "无法播放画面，请确认原片仍在原位置，或改用 H.264 / AAC 的 MP4。字幕仍可编辑导出。",
                 )
               }
             />
@@ -220,8 +266,29 @@ export function Preview() {
           )}
           {(!original || !media.videoCodec || error) && (
             <div className="no-video">
-              {error ? <CircleAlert /> : src ? <Headphones /> : <FileText />}
-              <span>{error || (src ? info.name : "字幕预览")}</span>
+              {copy.busy ? (
+                <LoaderCircle className="spin" />
+              ) : error ? (
+                <CircleAlert />
+              ) : src ? (
+                <Headphones />
+              ) : (
+                <FileText />
+              )}
+              <span>
+                {copy.busy ? "正在本机生成兼容预览，仍可校对字幕" : error || (src ? info.name : "字幕预览")}
+              </span>
+              {error && canConvert && (
+                <Button
+                  className="outline"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void copy.toggle()
+                  }}
+                >
+                  {copy.busy ? "取消生成" : "生成兼容预览"}
+                </Button>
+              )}
             </div>
           )}
           {grid && <div className="grid-guides" />}

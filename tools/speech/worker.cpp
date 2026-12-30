@@ -6,12 +6,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
+#ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#endif
 
 using nlohmann::json;
 
@@ -27,7 +31,14 @@ static bool send_frame(const std::string & data) {
 static std::string select_device(whisper_context_params & params, uintmax_t model_bytes, bool gpu) {
     params.use_gpu = false;
     std::string label = "CPU";
-    if (!gpu || !ggml_backend_load("./vulkan/ggml-vulkan.dll")) return label;
+    if (!gpu) return label;
+#ifdef _WIN32
+    if (!ggml_backend_load("./vulkan/ggml-vulkan.dll")) return label;
+    const char * backend = "Vulkan · ";
+#else
+    // The Mac build links Metal statically, including its shaders.
+    const char * backend = "Metal · ";
+#endif
     size_t best = 0;
     int index = 0;
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
@@ -37,12 +48,17 @@ static std::string select_device(whisper_context_params & params, uintmax_t mode
         size_t available = 0, capacity = 0;
         ggml_backend_dev_memory(device, &available, &capacity);
         // Leave room for the KV cache, compute graph, driver and video preview.
-        if (type == GGML_BACKEND_DEVICE_TYPE_GPU && available >= model_bytes + (1ull << 30) &&
-            available > best) {
+#ifdef _WIN32
+        if (type != GGML_BACKEND_DEVICE_TYPE_GPU) {
+            ++index;
+            continue;
+        }
+#endif
+        if (available >= model_bytes + (1ull << 30) && available > best) {
             best = available;
             params.use_gpu = true;
             params.gpu_device = index;
-            label = std::string("Vulkan · ") + ggml_backend_dev_description(device);
+            label = std::string(backend) + ggml_backend_dev_description(device);
         }
         ++index;
     }
@@ -90,7 +106,11 @@ static json transcript(whisper_context * ctx, const std::string & language) {
 }
 
 static int run(const std::filesystem::path & model, int threads, bool gpu) {
+#ifdef _WIN32
     ggml_backend_load_all_from_path(".");
+#else
+    if (!gpu) setenv("GGML_METAL_DEVICES", "0", 1);
+#endif
     if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) return 2;
     auto params = whisper_context_default_params();
     const auto device = select_device(params, std::filesystem::file_size(model), gpu);
@@ -130,12 +150,18 @@ static int run(const std::filesystem::path & model, int threads, bool gpu) {
     return std::feof(stdin) ? 0 : 8;
 }
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t ** argv) {
-    if (argc != 4) return 1;
+    const auto automatic = L"auto";
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
+#else
+int main(int argc, char ** argv) {
+    const auto automatic = "auto";
+#endif
+    if (argc != 4) return 1;
     try {
-        return run(argv[1], std::stoi(argv[2]), std::wstring(argv[3]) == L"auto");
+        return run(argv[1], std::stoi(argv[2]), std::basic_string_view(argv[3]) == automatic);
     } catch (...) {
         return 9;
     }

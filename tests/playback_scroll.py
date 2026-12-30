@@ -2,8 +2,8 @@
 from playwright.sync_api import expect
 
 
-def check_scrolling(page):
-    ui, press = page.locator, page.keyboard.press
+def check_scrolling(page, press=None):
+    ui, press = page.locator, press or page.keyboard.press
     track, rows = ui(".track-view"), ui(".row-scroller")
     locate, follow = ui("[aria-label='定位选中字幕']"), ui(".follow-playhead")
     # Short cues cross multiple boundaries during the check. The last cue

@@ -1,3 +1,4 @@
+import { literalInput, shortcut } from "./platform"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { defaultRangeExtractor, elementScroll, useVirtualizer } from "@tanstack/react-virtual"
 import {
@@ -103,6 +104,7 @@ function SearchBar({ cues }: { cues: Cue[] }) {
     >
       <div>
         <input
+          {...literalInput}
           autoFocus
           placeholder="查找字幕"
           value={query}
@@ -120,6 +122,7 @@ function SearchBar({ cues }: { cues: Cue[] }) {
       {replace && (
         <div>
           <input
+            {...literalInput}
             placeholder="替换为"
             value={replacement}
             onChange={(e) => {
@@ -192,6 +195,7 @@ function CueRow({
     if (field === key)
       return (
         <textarea
+          {...literalInput}
           key={key}
           lang={textLanguage(shown[key])}
           aria-label={key === "text" ? "编辑原文" : "编辑译文"}
@@ -399,7 +403,7 @@ export function Transcript() {
           className={manual ? "resume-transcript" : ""}
           onClick={locate}
         />
-        <Button icon={Search} label="查找和替换  Ctrl+F" active={find} onClick={toggleFind} />
+        <Button icon={Search} label={shortcut("查找和替换  Ctrl+F")} active={find} onClick={toggleFind} />
         <Button icon={Plus} label="添加字幕  N" onClick={addCue} />
         <Button icon={Copy} label="复制全文" disabled={!cues.length} onClick={() => void copyAll()} />
         <Button icon={X} label="收起文稿" onClick={() => set({ sidebar: false })} />

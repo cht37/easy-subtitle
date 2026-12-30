@@ -1,5 +1,6 @@
-"""Regression tests for the React workspace. Run with a local Vite server or preview."""
+"""Studio regression with local Vite. Use EZ_BROWSER=webkit to exercise Mac shortcuts."""
 
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -9,6 +10,9 @@ from playback_scroll import check_scrolling
 
 ROOT = Path(__file__).resolve().parents[1]
 PROOF = ROOT / "output" / "playwright"
+WEBKIT = os.environ.get("EZ_BROWSER") == "webkit"
+if WEBKIT:
+    PROOF /= "webkit"
 PROOF.mkdir(parents=True, exist_ok=True)
 sys.stdout.reconfigure(encoding="utf8")
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:1420"
@@ -320,7 +324,7 @@ def delivery():
 
 
 def scrolling():
-    check_scrolling(page)
+    check_scrolling(page, press)
 
 
 def documents():
@@ -376,9 +380,24 @@ def run(browser, case):
     context = browser.new_context(
         viewport=dict(width=1440, height=900),
         locale="zh-CN",
-        permissions=["clipboard-read", "clipboard-write"],
+        permissions=[] if WEBKIT else ["clipboard-read", "clipboard-write"],
         accept_downloads=True,
     )
+    if WEBKIT:
+        # Playwright WebKit lacks clipboard permissions and --mute-audio.
+        # Keep the test's clipboard and sound local to this page.
+        context.add_init_script("""
+            let clipboardText = '';
+            Object.defineProperty(navigator, 'clipboard', { value: {
+              writeText: async value => { clipboardText = value },
+              readText: async () => clipboardText,
+            } });
+            const play = HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play = function() {
+              this.muted = true;
+              return play.call(this);
+            };
+        """)
     page = context.new_page()
     page.set_default_timeout(5000)
     errors = []
@@ -394,7 +413,12 @@ def run(browser, case):
         ),
     )
     ui = page.locator
-    press = page.keyboard.press
+
+    def press(key):
+        if WEBKIT and sys.platform == "darwin":
+            key = key.replace("Control+", "Meta+").replace("Delete", "Backspace")
+        page.keyboard.press(key)
+
     try:
         page.goto(URL)
         ui(".sample-card").click()
@@ -414,7 +438,11 @@ def run(browser, case):
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
+        browser = (
+            pw.webkit.launch()
+            if WEBKIT
+            else pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
+        )
         for case in (layout, playback, scrolling, editing, script_conversion, translation, timing, delivery, documents):
             if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
                 run(browser, case)

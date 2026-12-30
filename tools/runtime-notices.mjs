@@ -42,6 +42,10 @@ for (const [dest, entry] of Object.entries(lock.packages)) {
   )
 }
 
+const host = execFileSync("rustc", ["-vV"], { encoding: "utf8", windowsHide: true }).match(
+  /^host: (\S+)/m,
+)?.[1]
+if (!host) throw new Error("Cannot determine Rust host")
 const metadata = JSON.parse(
   execFileSync(
     "cargo",
@@ -52,7 +56,7 @@ const metadata = JSON.parse(
       "--format-version",
       "1",
       "--filter-platform",
-      "x86_64-pc-windows-msvc",
+      host,
       "--locked",
       "--features",
       "custom-protocol",
@@ -67,6 +71,7 @@ for (const crate of metadata.packages) {
     // These crates omit their repository's top-level text from the .crate.
     if (crate.name === "alloc-stdlib") paths.push(local("alloc-stdlib"))
     if (crate.name.startsWith("webview2-com")) paths.push(local("webview2-rs"))
+    if (crate.repository === "https://github.com/madsmtm/objc2") paths.push(local("objc2"))
     if (crate.name === "selectors" && crate.license === "MPL-2.0") {
       const mpl = metadata.packages.find((p) => p.name === "cssparser" && p.license === crate.license)
       paths.push(join(dirname(mpl.manifest_path), "LICENSE"))

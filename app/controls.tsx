@@ -12,6 +12,7 @@ import {
 import * as Dropdown from "@radix-ui/react-dropdown-menu"
 import { AudioLines, Check, type LucideIcon } from "lucide-react"
 import { api, native, sampleIndex, samples } from "./api"
+import { shortcut } from "./platform"
 import type { ProjectInfo } from "./domain"
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -91,7 +92,7 @@ export function Menu({
                 )}
                 <span>{item.label}</span>
                 <span className="flex-1" />
-                {item.key && <kbd>{item.key}</kbd>}
+                {item.key && <kbd>{shortcut(item.key)}</kbd>}
               </Dropdown.Item>
             ),
           )}

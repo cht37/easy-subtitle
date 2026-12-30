@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { api, native } from "./api"
+import { isMac } from "./platform"
 import {
   applyEdit,
   atTime,
@@ -122,7 +123,7 @@ export const useStudio = create<Studio>(() => ({
   translationBusy: false,
   job: null,
   language: "auto",
-  recognitionMode: preference ?? "fast",
+  recognitionMode: preference ?? (native && isMac ? "dialogue" : "fast"),
   track: null,
   loading: "",
   saving: false,
@@ -331,7 +332,7 @@ export async function importNative(paths?: string[]) {
 export async function importWeb(file?: File) {
   if (!file) return
   if (!/\.(srt|vtt|txt)$/i.test(file.name)) {
-    fail("自动转写需要 Windows 桌面版。网页预览可打开 SRT、VTT 或 TXT 文稿。")
+    fail("自动转写需要 Mac 或 Windows 桌面版。网页预览可打开 SRT、VTT 或 TXT 文稿。")
     return
   }
   await openProject(async () => {

@@ -1,3 +1,4 @@
+import { literalInput, shortcut } from "./platform"
 import * as Dialog from "@radix-ui/react-dialog"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
@@ -139,7 +140,7 @@ function EditForm({ cue, project }: { cue: Cue; project: Project }) {
         void submit()
       }}
       onKeyDown={(e) => {
-        if (e.ctrlKey && e.key === "Enter") {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
           e.preventDefault()
           void submit()
         }
@@ -169,6 +170,7 @@ function EditForm({ cue, project }: { cue: Cue; project: Project }) {
       <label>
         原文
         <textarea
+          {...literalInput}
           rows={3}
           aria-label="原文"
           lang={textLanguage(text)}
@@ -182,6 +184,7 @@ function EditForm({ cue, project }: { cue: Cue; project: Project }) {
         <label>
           译文
           <textarea
+            {...literalInput}
             rows={2}
             aria-label="译文"
             lang={textLanguage(translation)}
@@ -277,7 +280,7 @@ function Create() {
         void run()
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && e.ctrlKey) {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
           e.preventDefault()
           void run()
         }
@@ -286,6 +289,7 @@ function Create() {
       <label>
         项目名称
         <input
+          {...literalInput}
           value={name}
           autoFocus
           maxLength={128}
@@ -296,6 +300,7 @@ function Create() {
       <label>
         文稿内容
         <textarea
+          {...literalInput}
           placeholder="可留空，或粘贴文稿与已有字幕"
           rows={7}
           value={text}
@@ -644,7 +649,12 @@ function Export({ project }: { project: Project }) {
       <label>
         文件名
         <div className="suffix">
-          <input aria-label="文件名" value={name} onChange={(e) => rename(e.target.value)} />
+          <input
+            {...literalInput}
+            aria-label="文件名"
+            value={name}
+            onChange={(e) => rename(e.target.value)}
+          />
           <span>.{format}</span>
         </div>
       </label>
@@ -690,7 +700,7 @@ function ChineseScript({ project }: { project: Project }) {
     if (!change || !count || saving) return
     if (await commit(change)) {
       dialog(null)
-      notify("已转换 " + count + " 句 · Ctrl+Z 撤销")
+      notify("已转换 " + count + " 句 · " + shortcut("Ctrl+Z") + " 撤销")
     }
   }
   return (
@@ -743,7 +753,8 @@ function ChineseScript({ project }: { project: Project }) {
       </div>
       <p className="hint">
         {cues.some((c) => textLanguage(c[source])) && "所选内容含日语，转换可能会改变日文汉字。"}
-        {locked ? "跳过已锁定的 " + locked + " 句。" : ""}只改文字，保留时间码。转换后可按 Ctrl+Z 撤销。
+        {locked ? "跳过已锁定的 " + locked + " 句。" : ""}只改文字，保留时间码。转换后可按{" "}
+        {shortcut("Ctrl+Z")} 撤销。
       </p>
       <Footer>
         <Button className="solid" icon={Check} disabled={!count || saving} onClick={() => void apply()}>
@@ -850,7 +861,7 @@ function SearchCommands({ project }: { project: Project }) {
           >
             <action.icon size={15} />
             <span className="grow truncate">{action.label}</span>
-            <kbd>{action.key}</kbd>
+            <kbd>{shortcut(action.key)}</kbd>
           </button>
         ))}
         {!actions.length && <p className="hint">没有找到匹配的命令或字幕</p>}
@@ -917,7 +928,7 @@ function Shortcuts() {
       ].map(([label, key]) => (
         <div key={label}>
           <span>{label}</span>
-          <kbd>{key}</kbd>
+          <kbd>{shortcut(key)}</kbd>
         </div>
       ))}
     </div>

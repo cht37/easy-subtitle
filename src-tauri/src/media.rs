@@ -22,6 +22,13 @@ impl Tools {
                 .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
         );
         cmd.stdin(Stdio::null()).kill_on_drop(true);
+        #[cfg(target_os = "macos")]
+        if matches!(name, "whisper-cli" | "whisper-vad-speech-segments") {
+            // These short-lived tools are CPU-only. Avoid initializing Metal
+            // for every VAD window or legacy recognition chunk.
+            cmd.env("GGML_METAL_DEVICES", "0")
+                .env_remove("GGML_BACKEND_PATH");
+        }
         #[cfg(windows)]
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         cmd

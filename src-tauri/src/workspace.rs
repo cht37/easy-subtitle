@@ -1,4 +1,4 @@
-//! Resolve the same workspace before launching WebView2, the CLI or a worker.
+//! Resolve the same workspace before launching the WebView, CLI or a worker.
 //! A broken explicit path must never send a job back to the system temp folder.
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -18,8 +18,12 @@ pub struct Workspace {
 impl Workspace {
     pub fn open() -> Result<Self> {
         let path = |key| env::var_os(key).map(PathBuf::from);
+        #[cfg(target_os = "macos")]
+        let base = env::home_dir().map(|home| home.join("Library/Application Support"));
+        #[cfg(not(target_os = "macos"))]
+        let base = path("LOCALAPPDATA");
         Self::resolve(
-            path("LOCALAPPDATA").map(|p| p.join("com.ezsubtitle.studio")),
+            base.map(|p| p.join("com.ezsubtitle.studio")),
             path("EZ_SUBTITLE_DATA_DIR"),
             path("EZ_MODEL_DIR"),
             path("EZ_TEMP_DIR"),

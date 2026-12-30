@@ -1,4 +1,8 @@
+#[cfg(target_os = "macos")]
+mod compatible;
 mod files;
+#[cfg(target_os = "macos")]
+mod macos;
 mod preview;
 
 use anyhow::{anyhow, Context};
@@ -107,6 +111,14 @@ impl Studio {
     }
     fn stop_previews(&self) {
         std::mem::take(&mut *self.preview_cancel.lock().unwrap()).cancel();
+    }
+    async fn wait_for_stop(&self) {
+        for _ in 0..60 {
+            if self.task.lock().unwrap().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
     async fn preview_task<T>(
         &self,
@@ -310,7 +322,19 @@ pub fn run() {
     };
     #[cfg(windows)]
     workspace.configure_process();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(compatible::PreviewSlot::default())
+        .manage(macos::FinderRequests::default())
+        .menu(macos::menu)
+        .on_menu_event(|app, event| {
+            use tauri::Emitter;
+            if let Some(action) = event.id().as_ref().strip_prefix("studio-") {
+                let _ = app.emit_to("main", "studio-menu", action);
+            }
+        });
+    builder
         .setup(move |app| {
             match Studio::new(app, workspace) {
                 Ok(studio) => {
@@ -335,6 +359,12 @@ pub fn run() {
             load_project,
             remove_project,
             fork_project,
+            #[cfg(target_os = "macos")]
+            macos::take_finder_requests,
+            #[cfg(target_os = "macos")]
+            compatible::compatible_preview,
+            #[cfg(target_os = "macos")]
+            compatible::release_preview,
             files::pick_files,
             files::import_files,
             files::sample_project,
@@ -355,12 +385,7 @@ pub fn run() {
                         api.prevent_close();
                         let window = window.clone();
                         tauri::async_runtime::spawn(async move {
-                            for _ in 0..60 {
-                                if window.state::<Studio>().task.lock().unwrap().is_none() {
-                                    break;
-                                }
-                                tokio::time::sleep(Duration::from_millis(50)).await;
-                            }
+                            window.state::<Studio>().wait_for_stop().await;
                             let _ = window.destroy();
                         });
                     }
@@ -370,6 +395,27 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("无法启动 EZ Subtitle")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            match &event {
+                tauri::RunEvent::Opened { urls } => macos::opened(app, urls),
+                // Cmd+Q can bypass WindowEvent::CloseRequested.
+                tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } => {
+                    if let Some(studio) = app.try_state::<Studio>() {
+                        studio.stop_previews();
+                        if studio.stop(None) {
+                            api.prevent_exit();
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                app.state::<Studio>().wait_for_stop().await;
+                                app.exit(0);
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
             // The Windows event loop can exit without dropping State.
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(studio) = app.try_state::<Studio>() {

@@ -248,7 +248,7 @@ pub async fn save_export(
     if let Some(dir) = info.media.path.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
-    // IFileSaveDialog performs the overwrite confirmation for the exact path
+    // The native save panel confirms overwrite for the exact path
     // returned by the dialog. Never change the extension after confirmation.
     let Some(file) = dialog.save_file().await else {
         return Ok(None);
@@ -281,7 +281,19 @@ pub async fn reveal_export(studio: State<'_, Studio>) -> Response<()> {
         .arg(&path)
         .spawn()
         .context("无法打开所在文件夹")?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let status = tokio::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(&path)
+            .status()
+            .await
+            .context("无法打开访达")?;
+        if !status.success() {
+            return Err(anyhow!("无法在访达中显示文件，请检查字幕是否仍在原位置").into());
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = path;
     Ok(())
 }

@@ -9,10 +9,10 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "test": "vitest run",
-    "runtime": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools/prepare-runtime.ps1",
+    "runtime": "node tools/studio.mjs runtime",
     "desktop": "tauri dev",
-    "package": "tauri build --bundles nsis",
-    "release": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools/package-studio.ps1",
+    "package": "tauri build",
+    "release": "node tools/studio.mjs release",
     "tauri": "tauri"
   },
   "dependencies": {

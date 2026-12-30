@@ -26,6 +26,6 @@ export default defineConfig({
   build: {
     outDir: "../dist",
     emptyOutDir: true,
-    target: "chrome110",
+    target: ["chrome110", "safari17"],
   },
 })

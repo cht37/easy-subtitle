@@ -108,6 +108,9 @@ export const api = {
     convertFileSrc(await invoke<string>("audition", { projectId, track, atMs })),
   audio: async (projectId: string, track: number) =>
     convertFileSrc(await invoke<string>("playback_audio", { projectId, track })),
+  compatiblePreview: async (projectId: string, jobId: string) =>
+    convertFileSrc(await invoke<string>("compatible_preview", { projectId, jobId })),
+  releasePreview: (jobId: string) => invoke<void>("release_preview", { jobId }),
   thumbnail: async (projectId: string, atMs: number) =>
     convertFileSrc(await invoke<string>("thumbnail", { projectId, atMs })),
   waveform: async (projectId: string, track: number) =>

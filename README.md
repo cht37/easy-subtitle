@@ -6,7 +6,7 @@
   <a href="#快速开始">快速开始</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="#参与开发">参与开发</a>　·　<a href="LICENSE">GPL-3.0</a>
 </p>
 
-**EZ Subtitle** 是一款在 Windows 上运行的本地字幕编辑器。拖入影片，用 Whisper 把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
+**EZ Subtitle** 是一款适用于 macOS 和 Windows 的本地字幕编辑器。拖入影片，用 Whisper 把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
 
 影片、声音和文稿留在本机。首次识别或翻译时，应用会列出缺少的模型、下载来源和所需空间，等你确认后再下载。模型准备好后可以离线工作。
 
@@ -16,7 +16,15 @@
 
 克隆仓库后，用浏览器打开根目录的 [`home.html`](home.html)。拖动播放头，切换「原文」「双语」「译文」，还可以下载[样片的双语 SRT](assets/color.srt)。整个过程无需安装程序或下载模型。
 
-在桌面浏览器中点「试用编辑器」，会打开[交互原型](index.html)。找到第 3 句「剩下的，就交给树叶。」，按 <kbd>R</kbd> 回听，双击改字，拖动黄色片段的边缘调时。样片使用预先编写的中英字幕，自动转写和机器翻译需要 Windows 桌面版。
+在桌面浏览器中点「试用编辑器」，会打开[交互原型](index.html)。找到第 3 句「剩下的，就交给树叶。」，按 <kbd>R</kbd> 回听，双击改字，拖动黄色片段的边缘调时。样片使用预先编写的中英字幕，自动转写和机器翻译需要桌面版。
+
+### 在 Mac 上处理自己的影片
+
+**Apple Silicon，macOS 14 或更高版本。** 打开本机构建的 DMG，把 EZ Subtitle 拖到「应用程序」。当前构建使用本地临时签名，未做 Apple 开发者签名和公证。也可以按[Mac 版说明](docs/MACOS.md)从源码启动。
+
+按 ⌘O 选片，或在访达中同时选中影片和同名字幕，用 EZ Subtitle 打开。首次使用默认以「对白增强」识别，优先使用 Metal。系统无法直接播放的素材可按需生成临时兼容预览。按 ⌘E 导出字幕。
+
+![Mac 工作台，系统窗口按钮在项目名左侧，画面、双语文稿和时间线同步定位](docs/ez-studio-macos.jpg)
 
 ### 在 Windows 上处理自己的影片
 
@@ -37,8 +45,8 @@ npm.cmd run desktop
 
 1. **选音轨。** 拖入影片。单音轨自动开始，多音轨可先试听，选对白最清楚的一轨。已有字幕也可以直接导入。
 2. **校对时间和文字。** 单击一句定位，按 <kbd>R</kbd> 回听、<kbd>L</kbd> 循环。播放中可独立翻看文稿和时间线，点「回到播放头」恢复跟随。
-3. **补上译文。** 内置[中文和日语双向翻译](docs/ez-studio-translation.png)，可单句重译或只补空白行。其他语言可以导入带时间码的 SRT 或 VTT 译稿。按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索「简繁」可预览中文字形转换。
-4. **保存字幕。** 按 <kbd>Ctrl</kbd> + <kbd>E</kbd> [预览导出内容](docs/ez-studio-export.png)，选择原文、译文或双语的上下顺序。默认保存同名 UTF-8 SRT，也支持 WebVTT、基础 ASS 和 TXT。导出生成独立文件，原片保持不变。
+3. **补上译文。** 内置[中文和日语双向翻译](docs/ez-studio-translation.png)，可单句重译或只补空白行。其他语言可以导入带时间码的 SRT 或 VTT 译稿。按 ⌘K 或 Ctrl+K 搜索「简繁」可预览中文字形转换。
+4. **保存字幕。** 按 ⌘E 或 Ctrl+E [预览导出内容](docs/ez-studio-export.png)，选择原文、译文或双语的上下顺序。默认保存同名 UTF-8 SRT，也支持 WebVTT、基础 ASS 和 TXT。导出生成独立文件，原片保持不变。
 
 ### 识别模式怎么选
 
@@ -47,7 +55,7 @@ npm.cmd run desktop
 | 轻声、气声、背景嘈杂或多人对白 | 影片精识 | Whisper large-v3 | 约 2.88 GiB |
 | 先出一版快稿，或已经装了 small | 对白增强 | Whisper small | 约 466 MiB |
 
-两个模式优先用独显，没有可用独显时使用 CPU。表中大小包含共用的 Silero VAD 人声检测模型。中日翻译另需约 1.06 GiB 的 Hy-MT2 模型。
+两种模式在 Mac 上优先用 Metal，在 Windows 上优先用支持 Vulkan 的独显，无法使用时回退到 CPU。表中大小包含共用的 Silero VAD 人声检测模型。中日翻译另需约 1.06 GiB 的 Hy-MT2 模型。
 
 - **不同影片的原声各不相同**，选择「自动检测」。如果片头对白很短，直接指定已知语种通常更稳。
 - **同一音轨交替使用多种语言**，选择「多语种」，程序会在停顿处分段判断。同一句内切换语种，或几个人同时开口时，仍要回听确认。
@@ -59,18 +67,21 @@ npm.cmd run desktop
 
 [`app/`](app/) 是 React 与 TypeScript 工作台，[`src-tauri/`](src-tauri/) 是 Rust 与 Tauri 2 桌面宿主。[语音识别](tools/speech/)和[中日翻译](tools/translation/)各自在本机进程中运行。
 
-**在 Mac 上继续前端开发**，可在仓库根目录运行以下命令，按终端提示打开 Vite 的本地地址。浏览器预览支持样片、文稿编辑、译文导入和导出。当前没有 macOS 桌面安装包，原生识别、翻译和打包流程仍依赖 Windows。
+**开发 Mac 桌面版**需要 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。在仓库根目录运行以下命令，首次启动会从校验过的源码构建运行组件。
 
 ```sh
 npm ci
-npm run dev
+npm run desktop
 ```
+
+仅预览前端可运行 `npm run dev`，按终端提示打开 Vite 的本地地址。浏览器预览支持样片、文稿编辑、译文导入和导出。
 
 | 开发任务 | 在仓库根目录运行 |
 | --- | --- |
 | 前端类型检查与单元测试 | `npm run check` 和 `npm test` |
-| 准备 Windows 运行组件 | `npm.cmd run runtime` |
+| 准备本机运行组件 | `npm run runtime` |
 | Rust 测试（准备好运行组件后） | `cargo test --locked --manifest-path src-tauri/Cargo.toml --features cli` |
+| 生成 Mac 应用、DMG 和 SHA-256 校验文件 | `npm run release`，镜像位于 `release/` |
 | 生成 Windows NSIS 安装包 | `npm.cmd run package` |
 | 生成安装包、便携目录、ZIP 和 SHA-256 清单 | `npm.cmd run release`，产物位于 `release/` |
 

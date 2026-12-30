@@ -1,3 +1,5 @@
+import { isMac } from "./platform"
+
 export type Track = {
   index: number
   codec: string
@@ -60,7 +62,9 @@ export function canRetry({ info, cues }: Project) {
 
 export function needsNewDraft(project: Project) {
   const { info, cues } = project
-  return !canRetry(project) && (!!info.jobId || !!cues.length || info.revision > 0 || info.stage === "complete")
+  return (
+    !canRetry(project) && (!!info.jobId || !!cues.length || info.revision > 0 || info.stage === "complete")
+  )
 }
 export type Edit = { revision: number; removeIds: string[]; insert: Cue[] }
 export type Change = { before: Cue[]; after: Cue[] }
@@ -94,13 +98,15 @@ export const recognitionModes = {
     label: "对白增强",
     model: "small",
     group: "speech",
-    hint: "用现有小模型补听轻声对白，优先使用独显。",
+    hint: isMac ? "用小模型补听轻声对白，优先使用 Metal 加速。" : "用现有小模型补听轻声对白，优先使用独显。",
   },
   film: {
     label: "影片精识",
     model: "large-v3",
     group: "film",
-    hint: "适合轻声、杂音和多人对白。优先使用独显，无可用独显时使用 CPU。",
+    hint: isMac
+      ? "适合轻声、杂音和多人对白。优先使用 Metal 加速，不可用时使用 CPU。"
+      : "适合轻声、杂音和多人对白。优先使用独显，无可用独显时使用 CPU。",
   },
 } as const
 export type RecognitionMode = keyof typeof recognitionModes

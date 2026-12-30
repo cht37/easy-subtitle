@@ -1,3 +1,4 @@
+import { isMac, shortcut } from "./platform"
 import {
   AudioLines,
   BetweenHorizontalStart,
@@ -79,7 +80,7 @@ import mark from "../assets/favicon.svg"
 function ClockText({ duration }: { duration: number }) {
   const ms = useClock((s) => s.ms)
   return (
-    <button className="clock-readout" title="跳转到时间  Ctrl+G" onClick={() => dialog("search")}>
+    <button className="clock-readout" title={shortcut("跳转到时间  Ctrl+G")} onClick={() => dialog("search")}>
       <strong>{clock(ms)}</strong>
       <span>/</span>
       {clock(duration)}
@@ -92,44 +93,58 @@ export function TitleBar() {
   const saving = useStudio((s) => s.saving)
   const job = useStudio((s) => s.job)
   const n = p?.cues.length ?? 0
+  const macDesktop = native && isMac
+  const homeButton = (
+    <Button icon={House} title="返回首页" className="home-button" disabled={!!job} onClick={home} />
+  )
   return (
     <header className="titlebar" data-tauri-drag-region>
-      <Menu
-        trigger={
-          <button className="brand" title="EZ Subtitle 主菜单" aria-label="主菜单">
-            <img src={mark} alt="" />
-            {!p && <strong>EZ Subtitle</strong>}
-            <ChevronDown size={12} />
-          </button>
-        }
-        items={[
-          {
-            label: "导入素材",
-            icon: FolderOpen,
-            key: "Ctrl O",
-            disabled: !!job,
-            action: () => dialog("import"),
-          },
-          { label: "新建文稿", icon: FilePlus2, key: "Ctrl N", disabled: !!job, action: () => dialog("new") },
-          { label: "全部项目", icon: History, disabled: !!job, action: () => dialog("projects") },
-          null,
-          native && { label: "本机识别模型", icon: AudioLines, action: () => dialog("models") },
-          { label: "键盘快捷键", icon: Keyboard, key: "?", action: () => dialog("shortcuts") },
-        ]}
-      />
+      {(!macDesktop || !p) && (
+        <Menu
+          trigger={
+            <button className="brand" title="EZ Subtitle 主菜单" aria-label="主菜单">
+              {!macDesktop && <img src={mark} alt="" />}
+              {!p && <strong>EZ Subtitle</strong>}
+              <ChevronDown size={12} />
+            </button>
+          }
+          items={[
+            {
+              label: "导入素材",
+              icon: FolderOpen,
+              key: "Ctrl O",
+              disabled: !!job,
+              action: () => dialog("import"),
+            },
+            {
+              label: "新建文稿",
+              icon: FilePlus2,
+              key: "Ctrl N",
+              disabled: !!job,
+              action: () => dialog("new"),
+            },
+            { label: "全部项目", icon: History, disabled: !!job, action: () => dialog("projects") },
+            null,
+            native && { label: "本机识别模型", icon: AudioLines, action: () => dialog("models") },
+            { label: "键盘快捷键", icon: Keyboard, key: "?", action: () => dialog("shortcuts") },
+          ]}
+        />
+      )}
       {p && (
         <>
-          <Button icon={House} title="返回首页" className="home-button" disabled={!!job} onClick={home} />
+          {!macDesktop && homeButton}
           <button
             className="project-tab"
             disabled={!!job}
             onClick={() => dialog("projects")}
             title={p.info.name + " · 切换项目"}
           >
-            {p.info.media.sample && <span className="sample-tag">样片</span>}
+            {!macDesktop && p.info.media.sample && <span className="sample-tag">样片</span>}
             <strong className="truncate">{p.info.name}</strong>
+            {macDesktop && p.info.media.sample && <span className="sample-tag">样片</span>}
             <ChevronDown size={13} />
           </button>
+          {macDesktop && homeButton}
           <Menu
             trigger={
               <Button className="new-project" icon={Plus} size={15} disabled={!!job}>
@@ -151,7 +166,7 @@ export function TitleBar() {
               {saving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}
               {saving ? "保存中" : "已保存"}
             </span>
-            <Button icon={Search} title="查命令或字幕  Ctrl+K" onClick={() => dialog("search")} />
+            <Button icon={Search} title={shortcut("查命令或字幕  Ctrl+K")} onClick={() => dialog("search")} />
             <Button icon={History} title="全部项目" disabled={!!job} onClick={() => dialog("projects")} />
             <Button
               className="solid export"
@@ -186,7 +201,7 @@ export function TitleBar() {
           </Button>
         )}
       </div>
-      {windows && (
+      {windows && !isMac && (
         <div className="window-buttons">
           <Button icon={Minus} size={14} label="最小化" onClick={() => void windows?.minimize()} />
           <Button
@@ -236,7 +251,7 @@ export function Tools() {
         icon={Layers3}
         size={18}
         active={sidebar && !translating}
-        title="切换文稿栏  Ctrl+B"
+        title={shortcut("切换文稿栏  Ctrl+B")}
         onClick={toggleSidebar}
       >
         文稿
@@ -354,18 +369,18 @@ export function Transport({ zoom, change }: { zoom: number; change: (value: numb
   return (
     <div className="transport">
       <div className="history-tools">
-        <Button icon={Undo2} label="撤销  Ctrl+Z" disabled={!history} onClick={undo} />
-        <Button icon={Redo2} label="重做  Ctrl+Y" disabled={!future} onClick={redo} />
+        <Button icon={Undo2} label={shortcut("撤销  Ctrl+Z")} disabled={!history} onClick={undo} />
+        <Button icon={Redo2} label={shortcut("重做  Ctrl+Y")} disabled={!future} onClick={redo} />
         <Button
           icon={Trash2}
-          label="删除本句  Delete"
+          label={shortcut("删除本句  Delete")}
           disabled={!cue || cue.locked}
           onClick={() => dialog("delete")}
         />
         <span className="divider" />
         <Button
           icon={Magnet}
-          label="吸附边界  Alt 暂停吸附"
+          label={shortcut("吸附边界  Alt 暂停吸附")}
           active={snap}
           onClick={() => set({ snap: !snap })}
         />
@@ -391,7 +406,7 @@ export function Transport({ zoom, change }: { zoom: number; change: (value: numb
         <Button
           className="quick-edit"
           icon={Pencil}
-          label="编辑当前字幕  Enter"
+          label={shortcut("编辑当前字幕  Enter")}
           disabled={!cue || cue.locked}
           onClick={() => editCue()}
         />

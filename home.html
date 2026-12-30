@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#faf9f6">
     <title>EZ Subtitle · 在本机制作双语字幕</title>
-    <meta name="description" content="Windows 本地字幕工作台。用 Whisper 转写影片对白，逐句回听、调整时间，完成中日翻译并导出字幕。">
+    <meta name="description" content="macOS 和 Windows 本地字幕工作台。用 Whisper 转写影片对白，逐句回听、调整时间，完成中日翻译并导出字幕。">
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="assets/type.css">
     <link rel="stylesheet" href="site/site.css">
@@ -34,7 +34,7 @@
       <section class="wrap hero" aria-labelledby="headline">
         <div class="intro">
           <h1 id="headline">从影片对白<br>到双语字幕<span class="caret" aria-hidden="true"></span></h1>
-          <p>在 Windows 上识别多语种对白，逐句回听、调时和翻译。影片与声音都留在你的电脑里。</p>
+          <p>在 Mac 和 Windows 上识别多语种对白，逐句回听、调时和翻译。影片与声音都留在你的电脑里。</p>
           <div class="actions">
             <a class="ts-button" href="index.html">
               <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -44,7 +44,7 @@
               <span>试用编辑器</span>
             </a>
             <a class="secondary" href="#start">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path class="filled" d="M2 2h9.2v9.2H2zm10.8 0H22v9.2h-9.2zM2 12.8h9.2V22H2zm10.8 0H22V22h-9.2z"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg>
               运行桌面版
             </a>
           </div>
@@ -111,7 +111,7 @@
               </details>
               <details name="view">
                 <summary>预览与导出</summary>
-                <p>按 <kbd>Ctrl</kbd> + <kbd>E</kbd> 检查原文、译文或双语排列。另存为 SRT、WebVTT、ASS 或 TXT，原片保持不变。</p>
+                <p>按 <kbd>⌘E</kbd> 或 <kbd>Ctrl+E</kbd> 检查原文、译文或双语排列。另存为 SRT、WebVTT、ASS 或 TXT，原片保持不变。</p>
               </details>
             </div>
           </div>
@@ -132,11 +132,11 @@
       <div class="wrap guide">
         <section id="start" aria-labelledby="start-title">
           <h2 id="start-title">运行桌面版</h2>
-          <p>在 Windows 10 或 11 x64 上准备好 WebView2、Node.js、Rust MSVC、Visual Studio C++ 工具和 Windows SDK。</p>
-          <p>克隆仓库后，在项目根目录打开 PowerShell。</p>
+          <p>准备好 Node.js 和 Rust。Mac 需要 Xcode 命令行工具和 CMake，Windows 10 / 11 x64 需要 WebView2、MSVC 和 Windows SDK。</p>
+          <p>克隆仓库后，在项目根目录打开终端。</p>
           <div class="commands">
-            <pre><code>npm.cmd ci
-npm.cmd run desktop</code></pre>
+            <pre><code>npm ci
+npm run desktop</code></pre>
             <button type="button" class="copy" aria-label="复制运行命令" hidden>复制</button>
           </div>
           <p class="copy-status" role="status"></p>
@@ -148,7 +148,7 @@ npm.cmd run desktop</code></pre>
           <h2 id="questions-title">常见问题</h2>
           <details>
             <summary>现在能在 Mac 上用吗？</summary>
-            <p>桌面版目前仅支持 Windows 10 和 11 x64。Mac 上可以浏览这段样片和预置字幕，暂时没有可安装的 macOS 版本。</p>
+            <p>可以。Mac 版面向运行 macOS 14 或更高版本的 Apple Silicon 电脑，支持 Metal 语音识别、离线中日翻译和字幕导出。运行 <code>npm run release</code> 可在本机生成 DMG。</p>
           </details>
           <details>
             <summary>视频会上传吗？</summary>

@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from acceptance import CLI, ROOT, ff, run, subtitles
+from acceptance import CLI, H264, NO_WINDOW, ROOT, ff, run, subtitles
 
 LENGTH = 38
 CYCLES = 143
@@ -108,7 +108,7 @@ def measured_run(args, base):
     with (
         (base / "progress.log").open("wb") as log,
         subprocess.Popen(
-            args, stderr=log, stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW
+            args, stderr=log, stdout=subprocess.PIPE, creationflags=NO_WINDOW
         ) as child,
     ):
         root = psutil.Process(child.pid)
@@ -162,9 +162,8 @@ def main():
                 "-i",
                 audio,
                 "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
+                H264,
+                *(["-preset", "veryfast"] if H264 == "libx264" else []),
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",

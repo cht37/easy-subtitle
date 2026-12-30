@@ -1,3 +1,4 @@
+import { shortcut } from "./platform"
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   ArrowUpFromLine,
@@ -17,7 +18,14 @@ import {
 } from "lucide-react"
 import { api, native, samples } from "./api"
 import { Button, Menu, Shot } from "./controls"
-import { clock, languages, recognitionModes, type ProjectInfo, type RecentProject, type RecognitionMode } from "./domain"
+import {
+  clock,
+  languages,
+  recognitionModes,
+  type ProjectInfo,
+  type RecentProject,
+  type RecognitionMode,
+} from "./domain"
 import {
   chooseRecognition,
   dialog,
@@ -137,7 +145,7 @@ function DraftPreview({ drafts, projectId }: { drafts: ProjectInfo[]; projectId:
       await navigator.clipboard.writeText(result.text)
       copiedJob(job)
     } catch {
-      fail("无法访问剪贴板，请选中历史稿内容后按 Ctrl+C 复制")
+      fail(shortcut("无法访问剪贴板，请选中历史稿内容后按 Ctrl+C 复制"))
     }
   }
   return (
@@ -272,7 +280,7 @@ export function ImportZone({ small = false }: { small?: boolean }) {
           <span className="pick-button">
             <ArrowUpFromLine size={15} />
             {native ? "选择影片" : "选择文件"}
-            <kbd>Ctrl O</kbd>
+            <kbd>{shortcut("Ctrl O")}</kbd>
           </span>
         )}
       </button>

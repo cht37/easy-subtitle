@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import psutil
-from acceptance import CLI, ROOT, subtitles
+from acceptance import CLI, NO_WINDOW, ROOT, SUFFIX, subtitles
 
 
 def check(cli, base):
@@ -32,14 +32,17 @@ def check(cli, base):
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=NO_WINDOW,
     ) as process:
         try:
             parent = psutil.Process(process.pid)
             until = time.monotonic() + 20
             while time.monotonic() < until and process.poll() is None:
                 try:
-                    worker = next((p for p in parent.children() if p.name() == "ez-speech-worker.exe"), None)
+                    worker = next(
+                        (p for p in parent.children() if Path(p.exe()).name == "ez-speech-worker" + SUFFIX),
+                        None,
+                    )
                 except psutil.NoSuchProcess:
                     continue
                 if worker:

@@ -157,6 +157,7 @@ views.forEach((view, index) => {
 
 const copy = document.querySelector(".copy")
 const code = document.querySelector(".commands code")
+if (navigator.platform.startsWith("Win")) code.textContent = code.textContent.replace(/^npm /gm, "npm.cmd ")
 const copyStatus = document.querySelector(".copy-status")
 let reset
 copy.hidden = false

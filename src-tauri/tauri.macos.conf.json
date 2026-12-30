@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [{
+      "title": "EZ Subtitle",
+      "width": 1440,
+      "height": 900,
+      "minWidth": 960,
+      "minHeight": 600,
+      "preventOverflow": true,
+      "center": true,
+      "decorations": true,
+      "titleBarStyle": "Overlay",
+      "hiddenTitle": true,
+      "trafficLightPosition": { "x": 16, "y": 31 },
+      "theme": "Dark",
+      "backgroundColor": "#232326"
+    }]
+  },
+  "bundle": {
+    "targets": ["app"],
+    "resources": [
+      "runtime/ffmpeg", "runtime/ffprobe", "runtime/whisper-cli", "runtime/whisper-vad-speech-segments",
+      "runtime/speech/ez-speech-worker", "runtime/translation/ez-translate-worker",
+      "runtime/THIRD*", "runtime/*-LICENSE.txt", "runtime/*-OFL.txt"
+    ],
+    "icon": ["../design/brand/EZ-Subtitle.icns", "../design/brand/mark-coral-128.png"],
+    "category": "Video",
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "infoPlist": "Info.macos.plist",
+      "signingIdentity": "-"
+    }
+  }
+}

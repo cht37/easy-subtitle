@@ -10,6 +10,8 @@ import { Preview } from "./Preview"
 import { Timeline } from "./Timeline"
 import { findNext, toggleFind, Transcript } from "./Transcript"
 import { player } from "./player"
+import { isMac } from "./platform"
+import { listenToMac } from "./macos"
 import {
   addCue,
   dialog,
@@ -40,7 +42,7 @@ const TranslationPanel = lazy(async () => ({
 function keyboard(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || e.altKey) return
   const target = e.target as HTMLElement
-  const key = e.key.toLowerCase()
+  const key = isMac && e.key === "Backspace" ? "delete" : e.key.toLowerCase()
   const mod = e.ctrlKey || e.metaKey
   const state = get()
   if (
@@ -53,7 +55,7 @@ function keyboard(e: KeyboardEvent) {
   const cue = selected()
   const commands: Record<string, () => unknown> = mod
     ? {
-        o: () => !state.job && dialog("import"),
+        o: () => !state.job && (isMac && native ? importNative() : dialog("import")),
         n: () => !state.job && dialog("new"),
       }
     : { "?": () => dialog("shortcuts") }
@@ -167,7 +169,7 @@ function Notices() {
             </div>
             {path && (
               <Button icon={FolderOpen} onClick={() => void api.reveal().catch(fail)}>
-                打开所在文件夹
+                {isMac ? "在访达中显示" : "打开所在文件夹"}
               </Button>
             )}
             <Button icon={X} title="关闭提示" onClick={() => set({ toast: "", path: "" })} />
@@ -187,19 +189,21 @@ function App() {
     void refresh()
     void models().catch(fail)
     document.addEventListener("keydown", keyboard)
+    const stopMacListeners = listenToMac()
     const events = windows?.onDragDropEvent((event) => {
       const data = event.payload
       highlight(data.type === "enter" || data.type === "over")
       if (data.type === "drop") void importNative(data.paths)
     })
     return () => {
+      stopMacListeners?.()
       document.removeEventListener("keydown", keyboard)
       void events?.then((unlisten) => unlisten())
     }
   }, [])
   return (
     <div
-      className={"application" + (id ? " has-project" : "")}
+      className={"application" + (id ? " has-project" : "") + (isMac && native ? " macos" : "")}
       onDragOver={(e) => {
         if (!native) {
           e.preventDefault()

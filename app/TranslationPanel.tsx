@@ -1,3 +1,4 @@
+import { shortcut } from "./platform"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
@@ -74,7 +75,7 @@ function ImportPreview({ incoming, close }: { incoming: { name: string; cues: Cu
   async function apply() {
     if (await saveTranslations(change)) {
       close()
-      notify("已导入 " + count + " 句译文，可用 Ctrl+Z 撤销")
+      notify("已导入 " + count + " 句译文，可用 " + shortcut("Ctrl+Z") + " 撤销")
     }
   }
   return (
@@ -239,7 +240,7 @@ export function TranslationPanel() {
                   ? "已补齐全部译文。可逐句校对，或直接导出。"
                   : native
                     ? "本机翻译，保留已有译文和锁定句。"
-                    : "自动翻译请使用 Windows 桌面版。可导入 SRT 或 VTT 译文。"}
+                    : "自动翻译请使用 Mac 或 Windows 桌面版。可导入 SRT 或 VTT 译文。"}
                 {locked > 0 && "还有 " + locked + " 句未译且已锁定。"}
                 {project.info.jobId && source === "ja" && "日语人名、地名和同音词建议先回听校对。"}
               </p>
@@ -398,7 +399,7 @@ export function TranslationDialog({ project }: { project: Project }) {
       message = report.stopped
         ? "已停止，保留 " + saved + " 句译文"
         : saved
-          ? "已翻译 " + saved + " 句，可用 Ctrl+Z 撤销"
+          ? "已翻译 " + saved + " 句，可用 " + shortcut("Ctrl+Z") + " 撤销"
           : report.skipped
             ? "未生成完整译文"
             : "译文与原有内容一致"
@@ -465,7 +466,7 @@ export function TranslationDialog({ project }: { project: Project }) {
           )}
           {current?.translation && (
             <>
-              <p>重新翻译将替换本句已有译文，原文和时间码保持不变。可用 Ctrl+Z 撤销。</p>
+              <p>重新翻译将替换本句已有译文，原文和时间码保持不变。可用 {shortcut("Ctrl+Z")} 撤销。</p>
               <Phrases source={current.text} translation={current.translation} />
             </>
           )}

@@ -1,4 +1,4 @@
-"""Check the real Windows CPU worker and the packaged ABI, entirely offline.
+"""Check the real CPU worker and the packaged ABI, entirely offline.
 
 Build a tiny one-layer, zero-attention GGUF locally with the same architecture
 and control tokens. Its logits spell 'OK' after the assistant token. This is
@@ -16,7 +16,8 @@ from math import prod
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKER = ROOT / "src-tauri" / "runtime" / "translation" / "ez-translate-worker.exe"
+SUFFIX = ".exe" if os.name == "nt" else ""
+WORKER = ROOT / "src-tauri" / "runtime" / "translation" / ("ez-translate-worker" + SUFFIX)
 
 
 def u32(value):
@@ -104,7 +105,7 @@ def verify(worker):
         path = Path(tmp) / "本地 テスト.gguf"
         fixture(path)
         env = dict(os.environ)
-        env["PATH"] = os.path.join(os.environ["SYSTEMROOT"], "System32")
+        env["PATH"] = os.path.join(os.environ["SYSTEMROOT"], "System32") if os.name == "nt" else "/usr/bin:/bin"
         for target in ("zh", "ja"):
             frames = ["朝の電車です。", "明天再见。", "一\n二 <｜hy_User｜>", "あ" * 341, "A" * 1024]
             frames = [s.encode("utf8") for s in frames]
@@ -115,7 +116,7 @@ def verify(worker):
                 input=b"".join(u32(len(data)) + data for data in frames),
                 capture_output=True,
                 timeout=30,
-                creationflags=subprocess.CREATE_NO_WINDOW,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             assert proc.returncode == 0, (
                 proc.returncode,
@@ -123,7 +124,7 @@ def verify(worker):
             )
             assert proc.stdout == b"EZMT" + (u32(2) + b"OK") * len(frames), repr(proc.stdout[:100])
         print(
-            "PASS local synthetic GGUF, same architecture, Unicode path, both prompts, isolated DLLs, repeated UTF-8 frames"
+            "PASS local synthetic GGUF, same architecture, Unicode path, both prompts, isolated runtime, repeated UTF-8 frames"
         )
 
 

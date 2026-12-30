@@ -9,9 +9,12 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
+#ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#endif
 
 using Tokens = std::vector<llama_token>;
 static constexpr uint32_t context_size = 2048;
@@ -115,14 +118,24 @@ static int run(const std::string & path, bool to_japanese, int threads) {
     return 0;
 }
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t ** argv) {
-    if (argc != 4 || (std::wstring(argv[2]) != L"ja" && std::wstring(argv[2]) != L"zh")) return 1;
+    const auto japanese = L"ja", chinese = L"zh";
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
+#else
+int main(int argc, char ** argv) {
+    const auto japanese = "ja", chinese = "zh";
+#endif
+    if (argc != 4) return 1;
+    const auto language = std::basic_string_view(argv[2]);
+    if (language != japanese && language != chinese) return 1;
     try {
+#ifdef _WIN32
         ggml_backend_load_all_from_path(".");
+#endif
         llama_backend_init();
-        int code = run(std::filesystem::path(argv[1]).u8string(), std::wstring(argv[2]) == L"ja",
+        int code = run(std::filesystem::path(argv[1]).u8string(), language == japanese,
                        std::stoi(argv[3]));
         llama_backend_free();
         return code;

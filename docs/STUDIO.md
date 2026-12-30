@@ -2,15 +2,19 @@
 
 [产品需求](PRD.md) · [交互设计](DESIGN.md) · [技术架构](TECH_STACK.md) · [运行组件与许可](THIRD_PARTY.md)
 
+[Mac 版安装、构建和验证](MACOS.md) · [Mac 工作台截图](ez-studio-macos.jpg)
+
+Mac 上将下文的 Ctrl 换成 ⌘，Alt 换成 ⌥。重做使用 ⇧⌘Z，删除本句使用 ⌫。窗口左上角保留系统按钮，右侧直接显示应用名或当前项目名。
+
 ## 从原片到字幕
 
-1. Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-0.3.0-x64-setup.exe` 安装到当前账户。
+1. Mac 上从「应用程序」启动 EZ Subtitle。Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-0.3.0-x64-setup.exe` 安装到当前账户。
 2. 直接拖入影片或点击「选择影片」。首轮推荐 H.264 画面、AAC 音轨的 MP4。只有一条音轨时会自动开始。多音轨可先试听 12 秒，拖动滑块可跳过片头。
 3. 首次使用前，应用会列出缺失的本机模型和所需空间。点「同意并下载」后，仅请求缺失或校验失败的模型文件。准备完成会接续当前影片。点「暂不下载」可以保留项目，稍后再识别。
 4. 左侧会逐段显示字幕。空格播放，单击一句定位，R 回听，L 循环。双击改字，点击起止时间精调。可直接拖动选中片段的边缘，按住 Alt 暂停吸附，Esc 放弃拖动。
-5. 按 Ctrl+E 核对预览。本地影片默认打开原片所在文件夹，按影片主文件名另存为 UTF-8 SRT。确认路径后才会写出独立字幕文件。若重名，Windows 会先询问是否覆盖。完成后可打开所在文件夹。
+5. 按 Ctrl+E 核对预览。本地影片默认打开原片所在文件夹，按影片主文件名另存为 UTF-8 SRT。确认路径后才会写出独立字幕文件。若重名，系统会询问是否覆盖。完成后可在访达或资源管理器中定位文件。
 
-应用需要 WebView2 Runtime。构建产物没有代码签名，未在全新 Windows 10 电脑上验证安装。使用便携版时请先完整解压 ZIP。构建产物、模型、临时目录和个人稿件均不入库。
+Windows 版需要 WebView2 Runtime。Windows 构建产物没有代码签名，未在全新 Windows 10 电脑上验证安装。使用便携版时请先完整解压 ZIP。构建产物、模型、临时目录和个人稿件均不入库。
 
 ![本机工作台内置样片与文稿](ez-studio-windows.png)
 
@@ -20,13 +24,13 @@
 
 | 模式 | 模型与设备 | 适用场景 |
 |---|---|---|
-| 影片精识 | Whisper large-v3，独显优先 | 对白有背景声、轻声或多人轮流说话，优先考虑准确性 |
-| 对白增强 | Whisper small，独显优先 | 已有 small，想先快速听一遍轻声对白 |
+| 影片精识 | Whisper large-v3，GPU 优先 | 对白有背景声、轻声或多人轮流说话，优先考虑准确性 |
+| 对白增强 | Whisper small，GPU 优先 | 已有 small，想先快速听一遍轻声对白 |
 | 基础识别 | Whisper small，CPU | 清晰独白，或需要沿用原来的识别方式 |
 
 每部片各有一种主要语言时用「自动检测」。已知语种可以直接指定，尤其是片头很短或语种容易混淆时。同一音轨出现多种语言时选「多语种」，程序会在停顿处分段检测。两人同时讲话、对白过短或没有明显停顿时仍可能漏字、听错或混淆语种。详见[对比结果和复现命令](RECOGNITION.md)。
 
-首次启动且没有保存过模式时，程序会优先选择已校验完毕的 large-v3 和 Silero VAD，其余情况使用 small。手动选择会记在这台电脑上。各模式共用同一份人声检测模型。程序不会主动下载大模型。
+首次启动且没有保存过模式时，程序会优先选择已校验完毕的 large-v3 和 Silero VAD，其余情况使用 small，Mac 默认开启「对白增强」。手动选择会记在这台电脑上。各模式共用同一份人声检测模型。程序不会主动下载大模型。
 
 ### 日语原声与中日翻译
 
@@ -57,9 +61,9 @@
 
 ## 数据和处理路径
 
-桌面版、安装版和 CLI 使用同一个[工作区](../src-tauri/src/workspace.rs)。默认位置为 `%LOCALAPPDATA%\com.ezsubtitle.studio`。工作区中的 `studio.sqlite3` 保存文稿和任务，`models\` 保存已通过校验的模型，`temp\` 保存下载分片、转写音频、识别结果、预览和导出暂存文件。WebView2 的浏览数据也随工作区存放。每个工作区同时只允许一个窗口写入。
+桌面版、安装版和 CLI 使用同一个[工作区](../src-tauri/src/workspace.rs)。Mac 默认使用 `~/Library/Application Support/com.ezsubtitle.studio`，Windows 使用 `%LOCALAPPDATA%\com.ezsubtitle.studio`。工作区中的 `studio.sqlite3` 保存文稿和任务，`models\` 保存已通过校验的模型，`temp\` 保存下载分片、转写音频、识别结果、预览和导出暂存文件。Windows 上 WebView2 的浏览数据也随工作区存放。每个工作区同时只允许一个窗口写入。
 
-要把工作区设在项目所在的磁盘，先关闭应用并创建目标目录，例如 `D:\Projects\easy-subtitle\.work\studio`。如有旧项目，先备份并复制已有的数据库及其同名辅助文件、`models\` 到新目录。将目标目录的绝对路径单独写入 `%LOCALAPPDATA%\com.ezsubtitle.studio\workspace.txt`，使用 UTF-8，不加引号。此文件只保存路径。应用不会自动移动或删除旧文件。配置的目录无法访问时程序会提示检查磁盘和路径，避免改用其他位置。
+在 Windows 上要把工作区设在项目所在的磁盘，先关闭应用并创建目标目录，例如 `D:\Projects\easy-subtitle\.work\studio`。如有旧项目，先备份并复制已有的数据库及其同名辅助文件、`models\` 到新目录。将目标目录的绝对路径单独写入 `%LOCALAPPDATA%\com.ezsubtitle.studio\workspace.txt`，使用 UTF-8，不加引号。此文件只保存路径。应用不会自动移动或删除旧文件。配置的目录无法访问时程序会提示检查磁盘和路径，避免改用其他位置。
 
 也可在启动前用绝对路径 `EZ_SUBTITLE_DATA_DIR` 覆盖工作区，`EZ_MODEL_DIR` 和 `EZ_TEMP_DIR` 分别覆盖模型目录和临时目录。应用只调整当前进程和子进程的临时目录，Windows 全局设置不变。建议将这三个目录放在同一磁盘。正常退出后可清理 `temp\`，请保留数据库和模型。
 
@@ -70,15 +74,17 @@
 | [翻译任务](../src-tauri/src/translation.rs) | Rust 从当前项目版本读出候选句，验证独立的翻译模型文件（1,133,080,448 字节），启动一个[本机工作进程](../tools/translation/worker.cpp)。通过有长度限制的 UTF-8 管道逐句推理，同一任务内复用相同台词的译文。无 HTTP 服务，不将台词写入命令行。原文和译文按字幕 ID 配对，保存复用 SQLite 编辑事务和撤销历史。 |
 | [翻译侧栏](../app/TranslationPanel.tsx) | 通过 Tauri 通道显示进度，忽略文稿版本不一致的结果。只对新生成的中文译文应用本地 OpenCC 字典。已有译文、锁定句和手动导入的文字保持原样。 |
 | [对白检测](../src-tauri/src/dialogue.rs) | 在原片时钟上按 28 秒处理音频。增强模式并行检测整句与轻声短句。参照放大前的声音能量和底噪寻找停顿，对仍有持续声音的长空档单独复查。仅在已知布局的多声道音轨突出中置，保留左右及环绕声中的人声。播放和原文件不受影响。 |
-| [推理](../src-tauri/src/engine.rs) | 基础识别用 whisper.cpp b5907 CPU 命令行。另两种模式通过匿名管道调用[独立进程](../tools/speech/worker.cpp)，一部影片只加载一次语音模型。优先使用支持 Vulkan 且显存足够的独显。显卡处理失败时在新的 CPU 进程重试当前段。优先在停顿处切分，连续对白在交界两侧各保留 1.8 秒上下文。 |
+| [推理](../src-tauri/src/engine.rs) | 基础识别用 whisper.cpp b5907 CPU 命令行。另两种模式通过匿名管道调用[独立进程](../tools/speech/worker.cpp)，一部影片只加载一次语音模型。Mac 优先使用 Metal，Windows 优先使用支持 Vulkan 且显存足够的独显。显卡处理失败时在新的 CPU 进程重试当前段。优先在停顿处切分，连续对白在交界两侧各保留 1.8 秒上下文。 |
 | [断句](../src-tauri/src/alignment.rs) | 使用整数毫秒和左闭右开区间。结合原声停顿、词级时间、标点和词组确定边界。缺少词级依据时保留原段回听。仅在人工加入的重叠区按时间与文本去重。 |
 | [项目存储](../src-tauri/src/store.rs) | SQLite 事务按批保存项目、任务、原始片段及可编辑字幕。过期任务不能写入。编辑按版本提交，后续批次跳过与已存在字幕重叠的区间。拆句、合并保留来源。 |
 | [工作台](../app/) | React、TypeScript、Zustand、Radix UI、Tailwind CSS 和 Lucide。播放时钟单独驱动画面、读数和播放头。文稿按可见行渲染。时间线按视口绘制刻度、波形和缩略图，密集字幕切换为 Canvas。 |
 | [交付](../src-tauri/src/subtitles.rs) | 导出检查版本、非空正文、正时长、顺序、重叠和片长。按显示顺序编号。先在工作区的临时目录写入并同步，再交付到确认的路径。同盘用原子重命名，覆盖前需要确认。跨盘只创建新文件，以免在目标磁盘另建暂存文件或损坏已有字幕。 |
 
-原片只保存路径。移动原片会影响预览和重新识别，已保存的字幕仍可打开和导出。临时推理音频在任务结束或取消时清理。多音轨预览、试听音频和缩略图在窗口关闭时清理。普通话原始结果可能混用简繁体，可在校对时统一。自动检测依赖首个有效语音片段，混合语言、背景音乐、口音和重叠说话建议抽查。部分格式可解码但 WebView2 无法直接播放，届时仍可校对和导出。
+原片只保存路径。移动原片会影响预览和重新识别，已保存的字幕仍可打开和导出。临时推理音频在任务结束或取消时清理。多音轨预览、试听音频和缩略图在窗口关闭时清理。普通话原始结果可能混用简繁体，可在校对时统一。自动检测依赖首个有效语音片段，混合语言、背景音乐、口音和重叠说话建议抽查。部分格式可以解码，但系统播放器无法直接播放。Mac 可以点击「生成兼容预览」，使用临时副本对照画面。Windows 上仍可校对和导出。
 
 ## 构建
+
+Mac 上运行 `npm ci` 后用 `npm run desktop` 启动开发版，`npm run release` 生成 DMG。依赖、目录和测试命令见 [Mac 版说明](MACOS.md)。以下构建示例适用于 Windows。
 
 本机验证使用 Windows 11 x64、Node.js 24、Rust stable MSVC 1.101、Visual Studio C++ 工具、Windows SDK 与 WebView2。构建需要 npm、Cargo、Windows PowerShell 和 curl.exe。首次构建从固定版本的发布包准备运行组件，下载校验规则见 [prepare-runtime.ps1](../tools/prepare-runtime.ps1)。构建脚本不下载模型。翻译进程由 MSVC 编译，使用固定版本的 llama.cpp 头文件、导入库定义与预编译 CPU DLL。若无法自动定位工具链，请使用 x64 Developer PowerShell。
 
@@ -111,6 +117,8 @@ $cli = Join-Path $target 'debug\ez-transcribe.exe'
 多音轨须指定 `--track` 并使用探测结果中的容器流号。可指定 `--language ja`、`--language zh` 或 `--language en`。命令行默认使用 `--mode fast`，还可选 `dialogue` 或 `film`。设置进程环境变量 `EZ_SUBTITLE_CPU_ONLY=1` 可禁用语音识别的显卡加速。CLI 使用同一引擎与 SRT 写入模块，默认不覆盖文件，不会自行下载模型。可通过 `EZ_RUNTIME_DIR` 指定 CLI 的独立运行组件目录。
 
 ## 回归验证
+
+[Mac 回归验证](MACOS.md#回归验证)覆盖原生播放器、识别、CPU 回退和翻译。以下命令适用于 Windows。
 
 ```powershell
 npm.cmd run check
