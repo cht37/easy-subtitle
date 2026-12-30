@@ -19,11 +19,13 @@ jobs:
       matrix:
         include:
           - platform: Windows x64
-            runner: windows-2025
+            runner: windows-latest
+            host: x86_64-pc-windows-msvc
             installer: release/EZ-Subtitle-*-x64-setup.exe
             checksums: release/SHA256SUMS.txt
           - platform: macOS arm64
-            runner: macos-26
+            runner: macos-latest
+            host: aarch64-apple-darwin
             installer: release/EZ-Subtitle-*-macOS-arm64.dmg
             checksums: release/EZ-Subtitle-*-macOS-arm64.dmg.sha256
     env:
@@ -41,11 +43,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - name: Install Rust
+      - name: Install Rust and check host architecture
         shell: bash
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-          rustc -vV
+          compiler=$(rustc -vV | tr -d '\r')
+          echo "$compiler"
+          grep -Fx 'host: ${{ matrix.host }}' <<< "$compiler"
 
       - name: Install frontend dependencies
         run: npm ci
