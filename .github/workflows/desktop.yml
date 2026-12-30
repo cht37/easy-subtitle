@@ -80,6 +80,16 @@ jobs:
         if: runner.os == 'macOS'
         run: python tests/translation_worker.py --worker "src-tauri/target/release/bundle/macos/EZ Subtitle.app/Contents/Resources/runtime/translation/ez-translate-worker"
 
+      - name: Show SHA-256 checksums
+        shell: bash
+        run: |
+          {
+            echo '### ${{ matrix.platform }} · SHA-256'
+            echo '```'
+            cat ${{ matrix.checksums }}
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -102,12 +112,3 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 3
-      - name: Show SHA-256 checksums
-        shell: bash
-        run: |
-          {
-            echo '### ${{ matrix.platform }} · SHA-256'
-            echo '```'
-            cat ${{ matrix.checksums }}
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"

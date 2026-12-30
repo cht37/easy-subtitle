@@ -10,6 +10,14 @@ const commands = {
 }
 if (!commands[process.platform]) throw new Error("Desktop builds require Windows or macOS.")
 const [command, ...options] = commands[process.platform]
-const result = spawnSync(command, [...options, ...args], { stdio: "inherit" })
+const env = { ...process.env }
+if (process.platform === "win32") {
+  // npm can inherit PowerShell 7's modules. Let Windows PowerShell 5.1 find
+  // its own built-in cmdlets (including Get-FileHash) in both build hooks.
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "psmodulepath") delete env[key]
+  }
+}
+const result = spawnSync(command, [...options, ...args], { stdio: "inherit", env })
 if (result.error) throw result.error
 process.exitCode = result.status ?? 1
