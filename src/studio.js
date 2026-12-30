@@ -4,7 +4,7 @@ const media=$('#media'), screenFrame=$('#frame'), panel=$('#panel'), modal=$('#m
 const sampleSrc=media.getAttribute('src'),samplePoster=media.getAttribute('poster');
 const sources=new Map(), historyMap=new Map(), peaksMap=new Map();
 const state={p:null,projects:[],prefs:clone(settingsDefault),tab:'captions',filter:'all',query:'',search:false,
-  playing:false,selected:null,endAt:0,jobPriority:null,dialog:null,full:false,manualScroll:0,peaks:null,focus:null};
+  playing:false,selected:null,endAt:0,jobPriority:null,dialog:null,full:false,peaks:null,focus:null};
 let saveTimer, statusTimer, toastTimer, cleanTimer, mediaSerial=0, jobTimer, frameTimer;
 let lastUpdate=performance.now(), lastStored=0;
 const isSample=()=>state.p.kind==='sample';
@@ -22,6 +22,30 @@ const pendingCount=()=>rows().filter(c=>c.pending).length;
 const issues=()=>rows().filter(c=>problem(c));
 const fullDuration=()=>Math.max(.5,state.p.duration,state.maxCueEnd||0);
 const clockDuration=()=>hasMedia()&&Number.isFinite(media.duration)?media.duration:fullDuration();
+
+// Scroll events also fire for our own moves. Remember the browser's actual
+// (rounded or clamped) position so only a user scroll suspends that view.
+function playbackScroll(axis){
+  let expected=0;
+  return {
+    manual:false,
+    observe(el){
+      const actual=el[axis];
+      if(this.manual||actual===expected)return;
+      // Resizing can shorten a scroll range and push the view back to its end.
+      const end=axis==='scrollLeft'?el.scrollWidth-el.clientWidth:el.scrollHeight-el.clientHeight;
+      if(expected>end&&Math.abs(actual-end)<1)expected=actual;
+      else this.manual=true;
+    },
+    move(el,value){el[axis]=value;expected=el[axis];},
+    resume(el){expected=el?.[axis]??0;this.manual=false;}
+  };
+}
+const timelineScroll=playbackScroll('scrollLeft'),transcriptScroll=playbackScroll('scrollTop');
+function resumeFollow(){
+  timelineScroll.resume(scrollArea);
+  transcriptScroll.resume($('#rowList'));
+}
 
 function toast(message,kind='check',life=2600){
   const t=$('#toasts');
@@ -98,7 +122,7 @@ function activate(p,mode='captions'){
   state.maxCueEnd=captionLength(rows());
   state.prefs.zoom=p.zoom??initialZoom();
   state.refreshDue=false;
-  state.manualScroll=0;state.selected=atTime(p.at)?.id||p.rows[0]?.id||null;
+  resumeFollow();state.selected=atTime(p.at)?.id||p.rows[0]?.id||null;
   state.peaks=isSample()?(colorReel()?colorPeaks:samplePeaks):peaksMap.get(p.id);
   p.updated=Date.now();
   const serial=++mediaSerial;
@@ -125,7 +149,7 @@ function activate(p,mode='captions'){
   media.volume=clamp(state.prefs.volume,0,1);
   media.muted=media.volume===0;
   renderBackdrop();refresh();syncTime();persist();
-  $('#scrollArea').scrollLeft=0;requestAnimationFrame(()=>{fitFrame();ensurePlayhead(true);focusRow(true);});
+  timelineScroll.move(scrollArea,0);requestAnimationFrame(()=>{fitFrame();ensurePlayhead(true);focusRow(true);});
   if(pendingCount())resumeJob();
 }
 function renderBackdrop(){
@@ -191,6 +215,7 @@ function syncTime(){
 }
 function seek(t,select=true,focus=true,prioritize=true){
   if(!Number.isFinite(t))return;
+  if(focus)resumeFollow();
   const max=fullDuration();
   state.p.at=clamp(round(t),0,max);
   if(hasMedia()&&media.readyState>=1){
@@ -216,12 +241,11 @@ function selectCue(c,focus=true){
     if($('#timelineTools').children.length)updateToolStates();
     updateFilmSelection();
   }
-  if(focus&&(changed||!state.playing))focusRow();
+  if(focus)focusRow();
 }
 function goCue(c,play=false){
   if(!c)return;
-  pausePlayback();state.manualScroll=0;
-  selectCue(c);seek(c.from+.006,false);
+  pausePlayback();seek(c.from+.006,false);selectCue(c);
   if(c.pending)priority(c);
   if(play)startPlayback(true);
 }
@@ -261,10 +285,10 @@ function tick(now){
   let t=hasMedia()?media.currentTime:state.p.at+(now-lastUpdate)/1000*state.prefs.rate;
   lastUpdate=now;
   if(state.endAt&&t>=state.endAt){
-    if(state.prefs.loop&&current()){seek(current().from,false);t=state.p.at;}
-    else {const end=state.endAt;pausePlayback();seek(end-.015,false);return;}
+    if(state.prefs.loop&&current()){seek(current().from,false,false);t=state.p.at;}
+    else {const end=state.endAt;pausePlayback();seek(end-.015,false,false);return;}
   }
-  if(t>=clockDuration()-.001||media.ended&&hasMedia()){pausePlayback();seek(clockDuration(),false);return;}
+  if(t>=clockDuration()-.001||media.ended&&hasMedia()){pausePlayback();seek(clockDuration(),false,false);return;}
   state.p.at=t;const c=atTime(t);
   if(c&&c.id!==state.selected&&!isTyping()){selectCue(c,state.prefs.follow);if(c.pending)priority(c);}
   syncTime();ensurePlayhead();

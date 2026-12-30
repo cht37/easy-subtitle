@@ -14,6 +14,7 @@
 - **首次准备**　Windows 10 / 11 x64 需要 WebView2。应用会先征求下载同意。small 和 Silero VAD 合计约 466 MiB，large-v3 和 Silero VAD 合计约 2.88 GiB。已校验的文件会复用。影片、原声和文稿留在本机。样片使用预置双语文稿，可随时打开。
 - **日语和翻译**　原声语种支持自动检测或手动指定「日语」。出稿或导入字幕后，点「翻译」选日译中或中译日。首次使用机器翻译会单独征求同意，下载 [Hy-MT2-1.8B Q4_K_M](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) 约 1.06 GiB。可补译、重译单句或导入已有译文。支持仅原文、仅译文和双语两种排列顺序。
 - **校对中文**　按 Ctrl+K 搜索「简繁」，预览简体中文、台湾繁体或香港繁体转换。按 Ctrl+Z 可整批撤销。锁定的句子保持原样。
+- **重试与浏览**　未手改的识别任务取消后，换语种重试沿用同一项目。已生成的部分可从「历史稿」找回。播放中可以独立滚动时间轴和文稿，点「回到播放头」或文稿定位按钮恢复跟随。
 - **从源码构建**　准备 Node.js、Rust MSVC、Visual Studio C++ 工具及 Windows SDK，执行 `npm ci` 和 `npm run desktop`。执行 `npm run release` 生成安装包、便携目录、ZIP 与 SHA-256 清单。
 
 [工作台使用、架构及验证记录](docs/STUDIO.md) · [运行组件来源与许可](docs/THIRD_PARTY.md)

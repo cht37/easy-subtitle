@@ -3,9 +3,11 @@ import { api, native } from "./api"
 import {
   applyEdit,
   atTime,
+  canRetry,
   isActive,
   joinText,
   linesFor,
+  needsNewDraft,
   newCue,
   recognitionModes,
   splitText,
@@ -14,7 +16,7 @@ import {
   type Cue,
   type ModelStatus,
   type Project,
-  type ProjectInfo,
+  type RecentProject,
   type RecognitionMode,
   type Sample,
 } from "./domain"
@@ -41,7 +43,7 @@ export type Filter = "all" | "locked" | "edited" | "issues"
 export type Job = { id: string; projectId: string; stopping: boolean }
 type Studio = {
   project: Project | null
-  recent: ProjectInfo[]
+  recent: RecentProject[]
   selectedId: string | null
   draft: Cue | null
   editing: Cue | null
@@ -283,6 +285,18 @@ export async function openProject(promise: () => Promise<Project>, loading = "�
   set({ loading, alert: "" })
   try {
     const project = await promise()
+    const current = get().project
+    if (
+      current?.info.id === project.info.id &&
+      current.info.revision === project.info.revision &&
+      current.info.updatedAt === project.info.updatedAt &&
+      current.info.jobId === project.info.jobId &&
+      current.info.stage === project.info.stage
+    ) {
+      // Opening the same file again should keep the playhead and undo stack.
+      set({ modal: null })
+      return current
+    }
     enter(project)
     return project
   } catch (e) {
@@ -301,7 +315,12 @@ export async function importNative(paths?: string[]) {
     if (!files.length) return
     const language = get().language
     const project = await openProject(() => api.importFiles(files), "正在检查影片和音轨")
-    if (project?.info.stage !== "waiting") return
+    if (!project) return
+    if (needsNewDraft(project)) {
+      if (project.info.jobId || project.info.revision) notify("已打开已有稿件，保留了字幕和修改")
+      return
+    }
+    if (project.info.stage !== "waiting" && !canRetry(project)) return
     set({ language })
     if (project.info.media.tracks.length > 1) dialog("track")
     else await prepare()
@@ -337,7 +356,7 @@ export async function prepare() {
       return
     }
     let current = project
-    if (project.info.jobId || project.cues.length) {
+    if (needsNewDraft(project)) {
       const next = await openProject(() => api.fork(project.info.id))
       if (!next) return
       current = next
@@ -356,20 +375,31 @@ export async function prepare() {
           delta.info.jobId !== id
         )
           return
+        // Wait for SQLite to accept the new job before clearing the previous
+        // attempt. Its partial cues must never be appended to the new batch.
+        const first = project.info.jobId !== id
+        const existing = first ? [] : project.cues
         const cues = delta.cues.length
-          ? [...project.cues, ...delta.cues].sort((a, b) => a.startMs - b.startMs)
-          : project.cues
+          ? [...existing, ...delta.cues].sort((a, b) => a.startMs - b.startMs)
+          : existing
         const info = { ...delta.info, revision: Math.max(delta.info.revision, project.info.revision) }
         set({
           project: { info, cues },
-          selectedId: get().selectedId ?? atTime(cues, player.now())?.id ?? cues[0]?.id ?? null,
+          selectedId:
+            (first ? null : get().selectedId) ?? atTime(cues, player.now())?.id ?? cues[0]?.id ?? null,
         })
         player.setCues(cues)
       })
       if (get().job?.id !== id) return
       const latest = get().project
       const result = latest && latest.info.revision > done.info.revision ? await api.load(projectId) : done
-      set({ project: result, selectedId: get().selectedId ?? result.cues[0]?.id ?? null })
+      const selectedId = get().selectedId
+      set({
+        project: result,
+        selectedId: result.cues.some((cue) => cue.id === selectedId)
+          ? selectedId
+          : (result.cues[0]?.id ?? null),
+      })
       player.setCues(result.cues)
       if (done.info.stage === "complete") notify("出稿完成 · " + result.cues.length + " 句")
     } catch (e) {

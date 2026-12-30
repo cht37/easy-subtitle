@@ -4,6 +4,7 @@ use ez_subtitle::{
     domain::{Cue, Media, Project, ProjectInfo, Stage},
     subtitles::{self, ExportOptions},
 };
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -80,6 +81,27 @@ fn stem(path: &Path) -> String {
         .into_owned()
 }
 
+// The picker and drag/drop can deliver the same selection in either order.
+// Include file metadata so a replacement at the same path can be imported.
+fn import_key(video: Option<&Path>, subtitle: Option<&Path>) -> anyhow::Result<String> {
+    let identify = |path: &Path| -> std::io::Result<_> {
+        let metadata = path.metadata()?;
+        Ok((
+            path.canonicalize()?,
+            metadata.len(),
+            metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()),
+        ))
+    };
+    let identity = serde_json::to_vec(&(
+        video.map(identify).transpose()?,
+        subtitle.map(identify).transpose()?,
+    ))?;
+    Ok(hex::encode(Sha256::digest(identity)))
+}
+
 #[tauri::command]
 pub async fn import_files(
     app: AppHandle,
@@ -87,6 +109,7 @@ pub async fn import_files(
     paths: Vec<PathBuf>,
 ) -> Response<Project> {
     let (file, subtitle) = pair(paths)?;
+    let key = import_key(file.as_deref(), subtitle.as_deref())?;
     studio.stop_previews();
     let name = stem(file.as_ref().or(subtitle.as_ref()).unwrap());
     let cues = if let Some(path) = subtitle {
@@ -108,6 +131,7 @@ pub async fn import_files(
         text_media(cues.last().context("没有有效的字幕")?.end_ms)
     };
     let mut info = ProjectInfo::new(name, media);
+    info.import_key = Some(key);
     if !cues.is_empty() {
         info.stage = Stage::Complete;
         info.processed_ms = info.media.duration_ms;
@@ -265,6 +289,33 @@ pub async fn reveal_export(studio: State<'_, Studio>) -> Response<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_identity_matches_the_whole_selection_and_changes_with_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("试片.mp4");
+        let sub = dir.path().join("试片.srt");
+        let other = dir.path().join("other").join("试片.mp4");
+        std::fs::create_dir(other.parent().unwrap()).unwrap();
+        for path in [&video, &sub, &other] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        let key = |paths| {
+            let (film, captions) = pair(paths).unwrap();
+            import_key(film.as_deref(), captions.as_deref()).unwrap()
+        };
+        let both = key(vec![video.clone(), sub.clone()]);
+        assert_eq!(both, key(vec![sub.clone(), video.clone()]));
+        assert_ne!(both, key(vec![sub.clone()]));
+        let alone = key(vec![video.clone()]);
+        assert_ne!(both, alone);
+        assert_ne!(alone, key(vec![other]));
+        std::fs::write(&sub, b"replacement").unwrap();
+        assert_ne!(both, key(vec![video.clone(), sub]));
+        assert_eq!(alone, key(vec![video.clone()]));
+        std::fs::write(&video, b"new source").unwrap();
+        assert_ne!(alone, key(vec![video]));
+    }
 
     #[test]
     fn import_only_pairs_explicitly_selected_matching_files() {

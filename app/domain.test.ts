@@ -4,12 +4,14 @@ import { direction, matchTranslations, parseTimed, translationChange, translatio
 import {
   applyEdit,
   atTime,
+  canRetry,
   clock,
   defaultZoom,
   dragTiming,
   firstVisible,
   joinText,
   linesFor,
+  needsNewDraft,
   newCue,
   parseTime,
   splitText,
@@ -51,6 +53,30 @@ function draft(): Project {
     ],
   }
 }
+
+describe("recognition retries", () => {
+  it("only retries an untouched, unfinished attempt in the same project", () => {
+    const p = draft()
+    expect(needsNewDraft(p)).toBe(true)
+    for (const stage of ["failed", "silent", "cancelled"] as const) {
+      p.info.stage = stage
+      expect(canRetry(p)).toBe(true)
+      expect(needsNewDraft(p)).toBe(false)
+    }
+    p.info.revision = 1
+    expect(needsNewDraft(p)).toBe(true)
+    p.info.revision = 0
+    for (const protectedCue of [{ locked: true }, { edited: true }, { translation: "已翻译" }]) {
+      expect(needsNewDraft({ ...p, cues: [{ ...p.cues[0], ...protectedCue }] })).toBe(true)
+    }
+    p.info.jobId = null
+    p.info.stage = "waiting"
+    expect(needsNewDraft(p)).toBe(true)
+    p.cues = []
+    expect(needsNewDraft(p)).toBe(false)
+    expect(canRetry(p)).toBe(false)
+  })
+})
 
 describe("Chinese and Japanese subtitles", () => {
   it("normalizes generated Chinese according to the target and never converts Japanese kanji", async () => {

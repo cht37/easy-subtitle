@@ -6,10 +6,10 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { AudioLines, Captions, Film, ListVideo, Lock, Rows2 } from "lucide-react"
+import { AudioLines, Captions, Crosshair, Film, ListVideo, Lock, Rows2 } from "lucide-react"
 import { api, source } from "./api"
 import { Transport } from "./Bars"
-import { Shot, useResize, useSize } from "./controls"
+import { Button, Shot, useResize, useSize } from "./controls"
 import {
   clamp,
   clock,
@@ -220,30 +220,43 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
   const dense = visible.length > 150
   const parallel = precise && (mode === "both" || mode === "sourceFirst") && cues.some((c) => c.translation)
   const previousScale = useRef(0)
+  const manual = useClock((s) => s.manualTimeline)
+  const expectedLeft = useRef(0)
   const dragging = useRef(false)
   const cleanup = useRef<() => void>(() => {})
   const zoomAnchor = useRef<{ x: number; ms: number } | null>(null)
-  useEffect(() => () => cleanup.current(), [])
+  useEffect(
+    () => () => {
+      cleanup.current()
+      player.browse("manualTimeline", false)
+    },
+    [],
+  )
 
   useLayoutEffect(() => {
     const el = viewport.current
     if (!el || !width) return
     const old = previousScale.current
     const t = player.now()
+    const browsing = useClock.getState().manualTimeline
     if (old && old !== scale) {
       const anchor = zoomAnchor.current
-      const x = anchor?.x ?? clamp(t * old - el.scrollLeft, 0, width)
-      el.scrollLeft = (anchor?.ms ?? t) * scale - x
+      const x = anchor?.x ?? (browsing ? width / 2 : clamp(t * old - el.scrollLeft, 0, width))
+      const ms = anchor?.ms ?? (browsing ? (expectedLeft.current + x) / old : t)
+      el.scrollLeft = ms * scale - x
       zoomAnchor.current = null
-    } else if (t * scale > el.scrollLeft + width || t * scale < el.scrollLeft)
+    } else if (!browsing && (t * scale > el.scrollLeft + width || t * scale < el.scrollLeft))
       el.scrollLeft = t * scale - width * 0.35
     previousScale.current = scale
+    expectedLeft.current = el.scrollLeft
     scrollTo(el.scrollLeft)
     return useClock.subscribe((s, prev) => {
-      if (dragging.current || s.ms === prev.ms) return
+      if (dragging.current || s.manualTimeline || (s.ms === prev.ms && !prev.manualTimeline)) return
       const px = s.ms * scale
-      if (px < el.scrollLeft || px > el.scrollLeft + width - 3)
+      if (px < el.scrollLeft || px > el.scrollLeft + width - 3) {
         el.scrollLeft = px - width * (s.playing ? 0.12 : 0.35)
+        expectedLeft.current = el.scrollLeft
+      }
     })
   }, [scale, width])
   useEffect(() => {
@@ -254,7 +267,13 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
         const x = e.clientX - el.getBoundingClientRect().left
         zoomAnchor.current = { x, ms: (x + el.scrollLeft) / scale }
         onZoom(zoom - Math.sign(e.deltaY) * 6)
-      } else el.scrollLeft += e.deltaX || e.deltaY
+      } else {
+        const previous = el.scrollLeft
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1
+        el.scrollLeft += (e.deltaX || e.deltaY) * unit
+        // scroll events can arrive after the next animation frame.
+        if (el.scrollLeft !== previous) player.browse("manualTimeline", true)
+      }
     }
     el.addEventListener("wheel", wheel, { passive: false })
     return () => el.removeEventListener("wheel", wheel)
@@ -293,6 +312,7 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
       moved = true
       if (ev.clientX < left + 6) el.scrollLeft -= 12
       if (ev.clientX > left + width - 6) el.scrollLeft += 12
+      expectedLeft.current = el.scrollLeft
       const delta = (ev.clientX - start + el.scrollLeft - originalScroll) / scale
       next = dragTiming(cue, mode, delta, min, max, get().snap && !ev.altKey, Math.min(160, 6 / scale))
       set({ draft: next })
@@ -325,6 +345,7 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
     function cancel() {
       teardown()
       el.scrollLeft = originalScroll
+      expectedLeft.current = el.scrollLeft
       set({ draft: null, selectedId: beforeId })
       player.seek(initial, false)
     }
@@ -410,7 +431,12 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
       <div
         className="track-view"
         ref={viewport}
-        onScroll={(e) => scrollTo(e.currentTarget.scrollLeft)}
+        onScroll={(e) => {
+          const left = e.currentTarget.scrollLeft
+          if (!dragging.current && left !== expectedLeft.current) player.browse("manualTimeline", true)
+          expectedLeft.current = left
+          scrollTo(left)
+        }}
         onPointerDown={(e) => begin(e)}
       >
         <div className="track-body" style={{ width: pixels }}>
@@ -430,6 +456,16 @@ function TrackArea({ zoom, onZoom }: { zoom: number; onZoom: (v: number) => void
           {dense ? visible.filter((c) => c.id === selected).map(clip) : visible.map(clip)}
         </div>
       </div>
+      {manual && (
+        <Button
+          className="follow-playhead"
+          icon={Crosshair}
+          size={14}
+          onClick={() => player.browse("manualTimeline", false)}
+        >
+          回到播放头
+        </Button>
+      )}
     </div>
   )
 }

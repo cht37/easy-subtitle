@@ -7,6 +7,7 @@ import type {
   ModelStatus,
   Project,
   ProjectInfo,
+  RecentProject,
   RecognitionMode,
   Sample,
 } from "./domain"
@@ -112,7 +113,8 @@ export const api = {
   waveform: async (projectId: string, track: number) =>
     new Uint8Array(await invoke<ArrayBuffer>("waveform", { projectId, track })),
   fork: (id: string) => invoke<Project>("fork_project", { id }),
-  list: async () => (native ? invoke<ProjectInfo[]>("list_projects") : (await browser()).list()),
+  list: async () => (native ? invoke<RecentProject[]>("list_projects") : (await browser()).list()),
+  previewDraft: (jobId: string) => invoke<string>("preview_draft", { jobId }),
   load: async (id: string) => (native ? invoke<Project>("load_project", { id }) : (await browser()).load(id)),
   remove: async (id: string) =>
     native ? invoke<void>("remove_project", { id }) : (await browser()).remove(id),

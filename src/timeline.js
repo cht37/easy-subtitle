@@ -99,28 +99,35 @@ function drawWave(){
 }
 function movePlayhead(){
   const playhead=$('#playhead'),x=clamp(state.p.at*pixels,0,stripWidth-1);
+  $('#locatePlayhead').hidden=!timelineScroll.manual;
   playhead.style.transform='translateX('+x+'px)';
   const tag=$('span',playhead);
   tag.textContent=stamp(state.p.at,true,2);
   const mid=x-scrollArea.scrollLeft;
+  tag.hidden=mid<0||mid>=scrollArea.clientWidth;
   tag.style.left=clamp(mid,38,scrollArea.clientWidth-38)-mid+'px';
 }
 function ensurePlayhead(center=false){
-  if(drag||!pixels)return;
+  if(drag||!pixels||timelineScroll.manual)return;
   const left=scrollArea.scrollLeft,x=state.p.at*pixels,w=scrollArea.clientWidth;
-  if(center||x<left||x>left+w-8)scrollArea.scrollLeft=clamp(x-w*(center?.44:.18),0,Math.max(0,stripWidth-w));
+  if(center||x<left||x>left+w-8)timelineScroll.move(scrollArea,clamp(x-w*(center?.44:.18),0,Math.max(0,stripWidth-w)));
 }
 function setZoom(z){
-  const before=(state.p.at*pixels)-scrollArea.scrollLeft;
+  const w=scrollArea.clientWidth;
+  const anchor=timelineScroll.manual?(scrollArea.scrollLeft+w/2)/pixels:state.p.at;
+  const before=clamp(anchor*pixels-scrollArea.scrollLeft,0,w);
   state.prefs.zoom=clamp(z,1,maxZoom());state.p.zoom=state.prefs.zoom;renderTimeline();
-  scrollArea.scrollLeft=state.p.at*pixels-clamp(before,0,scrollArea.clientWidth);
-  ensurePlayhead();scheduleSave();
+  timelineScroll.move(scrollArea,anchor*pixels-before);
+  if(state.prefs.zoom===1)timelineScroll.resume(scrollArea);
+  ensurePlayhead();movePlayhead();scheduleSave();
 }
 function segmentPosition(e){return round(clamp((e.clientX-strip.getBoundingClientRect().left)/pixels,0,fullDuration()));}
 function onStripDown(e){
   if(e.button!==0)return;
-  hideTip();hideScrub();pausePlayback();
+  hideTip();hideScrub();
   const block=e.target.closest('.block,#filmSelection'),edge=e.target.dataset.edge;
+  // A touch may be a pan. Wait for a tap before pausing and seeking.
+  if(e.pointerType!=='touch'||edge||state.prefs.mode==='razor')pausePlayback();
   const c=block&&rows().find(r=>r.id===block.dataset.cue);
   const t=segmentPosition(e);
   if(!edge&&state.prefs.mode==='razor'&&atTime(t)){
@@ -193,6 +200,7 @@ function onStripEnd(e){
   if(d.scrub||(d.shift&&!d.moved)){
     if(state.refreshDue)refresh();
     if(d.moved)return;
+    if(d.wasTouch)pausePlayback();
     seek(segmentPosition(e),true,true);
     const c=atTime(state.p.at);
     if(c){selectCue(c);focusRow(true);}
@@ -221,7 +229,7 @@ function enableTimeline(){
     pop.style.left=clamp(e.clientX,8,innerWidth-pop.offsetWidth-8)+'px';
     pop.style.top=clamp(e.clientY-pop.offsetHeight-5,8,innerHeight-pop.offsetHeight-8)+'px';
   });
-  scrollArea.addEventListener('scroll',()=>{drawWave();drawFilm();movePlayhead();hideScrub();},{passive:true});
+  scrollArea.addEventListener('scroll',()=>{timelineScroll.observe(scrollArea);drawWave();drawFilm();movePlayhead();hideScrub();},{passive:true});
   strip.addEventListener('pointermove',scrubPreview);strip.addEventListener('pointerleave',hideScrub);
   scrollArea.addEventListener('wheel',e=>{
     if(e.ctrlKey||e.metaKey){e.preventDefault();setZoom(state.prefs.zoom*(e.deltaY>0?.85:1.18));}

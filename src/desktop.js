@@ -7,7 +7,7 @@ function revealPanel(){
 function toggleSide(){
   const hide=studio.classList.toggle('collapsed');
   syncPanelButton();
-  requestAnimationFrame(()=>{fitFrame();focusRow(true);});
+  requestAnimationFrame(()=>{fitFrame();focusRow();});
 }
 function syncPanelButton(){
   syncGuides();
@@ -61,7 +61,7 @@ function setLayout(fine,reset=false){
   studio.classList.remove('focused');
   if(!reset)revealPanel();else studio.classList.add("collapsed");
   panelLayout();refresh();persist();
-  requestAnimationFrame(()=>{ensurePlayhead(true);focusRow(true);});
+  requestAnimationFrame(()=>{ensurePlayhead(true);focusRow();});
 }
 function workspaceMenu(el){
   const p=state.prefs;

@@ -8,8 +8,11 @@ type Clock = {
   speed: number
   muted: boolean
   loop: boolean
+  manualTimeline: boolean
+  manualTranscript: boolean
   error: string
 }
+const following = { manualTimeline: false, manualTranscript: false }
 export const useClock = create<Clock>(() => ({
   ms: 0,
   activeId: null,
@@ -17,6 +20,7 @@ export const useClock = create<Clock>(() => ({
   speed: 1,
   muted: false,
   loop: false,
+  ...following,
   error: "",
 }))
 
@@ -35,6 +39,12 @@ let select: (id: string) => void = () => {}
 
 const current = useClock.getState
 const set = useClock.setState
+
+// A user seek resumes following. Clock ticks, pausing and automatic loop
+// seeks leave independently browsed views alone.
+function followPlayhead() {
+  if (current().manualTimeline || current().manualTranscript) set(following)
+}
 
 function update(ms: number, follow = true) {
   ms = clamp(Math.round(ms), 0, duration)
@@ -121,7 +131,7 @@ export const player = {
     select = onSelect
     duration = end
     cues = items
-    set({ error: "", loop: false })
+    set({ error: "", loop: false, ...following })
     update(ms, false)
   },
   setCues(items: Cue[]) {
@@ -145,9 +155,13 @@ export const player = {
     pause()
     set({ error: message })
   },
+  browse(view: "manualTimeline" | "manualTranscript", manual: boolean) {
+    if (current()[view] !== manual) set({ [view]: manual })
+  },
   seek(ms: number, follow = true) {
     replay = null
     seek(ms, follow)
+    followPlayhead()
   },
   toggle(cue?: Cue) {
     if (current().playing) return pause()
@@ -160,6 +174,7 @@ export const player = {
     pause()
     replay = cue
     seek(cue.startMs)
+    followPlayhead()
     void play()
   },
   loop(cue?: Cue) {

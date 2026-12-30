@@ -157,6 +157,9 @@ pub struct ProjectInfo {
     pub id: String,
     pub name: String,
     pub media: Media,
+    /// Only set by file import. Older databases have no source fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_key: Option<String>,
     pub track: Option<u32>,
     pub language: String,
     #[serde(default)]
@@ -174,10 +177,19 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
+    /// A retry may replace generated cues only. Edited and finished work is
+    /// opened normally and requires an explicit, separate transcription.
+    pub fn can_retry(&self) -> bool {
+        self.job_id.is_some()
+            && self.revision == 0
+            && matches!(self.stage, Stage::Cancelled | Stage::Failed | Stage::Silent)
+    }
+
     pub fn new(name: String, media: Media) -> Self {
         Self {
             id: id(),
             name,
+            import_key: None,
             track: media.default_track(),
             media,
             language: "auto".into(),

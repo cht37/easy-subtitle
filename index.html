@@ -85,6 +85,7 @@
       <button class="icon-btn" data-act="nextCue" data-tip="下一句  ↓" aria-label="下一句"><i data-icon="fast-forward"></i></button>
     </div>
     <div class="play-options">
+      <button class="text-btn" id="locatePlayhead" data-act="locatePlayhead" aria-label="回到播放头" data-tip="回到播放头并恢复时间线跟随" hidden><i data-icon="locate-fixed"></i><span>回到播放头</span></button>
       <div class="timecode"><button class="plain" id="currentTime" data-act="goto" data-tip="跳转到时间  Ctrl G"></button><span class="slash">/</span><span id="totalTime"></span></div>
       <button class="text-btn" data-act="speedMenu" data-tip="播放速度" id="speed">1.0×</button>
       <div class="volume"><button data-act="mute" class="icon-btn" id="mute" aria-label="静音"><i data-icon="volume-2"></i></button><div class="vol-panel"><input class="slider" type="range" min="0" max="100" value="85" id="volume" aria-label="音量"></div></div>

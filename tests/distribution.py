@@ -116,5 +116,5 @@ if __name__ == "__main__":
         if args.seven_zip:
             verify_installer(args.seven_zip.resolve(strict=True), work, exe)
         if args.desktop:
-            for script in ("desktop_smoke.py", "desktop_translation.py"):
+            for script in ("desktop_retry.py", "desktop_smoke.py", "desktop_translation.py"):
                 subprocess.run([sys.executable, ROOT / "tests" / script, "--exe", exe], check=True, cwd=ROOT)

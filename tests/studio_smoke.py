@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from playback_scroll import check_scrolling
 
 ROOT = Path(__file__).resolve().parents[1]
 PROOF = ROOT / "output" / "playwright"
@@ -318,6 +319,10 @@ def delivery():
     assert page.evaluate("navigator.clipboard.readText()").endswith("And we waited for the wind.")
 
 
+def scrolling():
+    check_scrolling(page)
+
+
 def documents():
     ui("#web-files").set_input_files(
         dict(
@@ -410,7 +415,7 @@ def run(browser, case):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
-        for case in (layout, playback, editing, script_conversion, translation, timing, delivery, documents):
+        for case in (layout, playback, scrolling, editing, script_conversion, translation, timing, delivery, documents):
             if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
                 run(browser, case)
         browser.close()

@@ -92,6 +92,46 @@ def playback():
     press("f")
     assert not ui("#studio.expanded").count()
 
+def scrolling():
+    page.set_viewport_size(dict(width=1180,height=600))
+    click("sideToggle")
+    press("ArrowUp")
+    click("togglePlay","#playButtons")
+    timeline, transcript = ui("#scrollArea"), ui("#rowList")
+    timeline.hover()
+    page.mouse.wheel(0,1600)
+    transcript.hover()
+    page.mouse.wheel(0,900)
+    # The next line starts more than three seconds later, beyond the old wheel timeout.
+    page.wait_for_function("document.querySelector('video').currentTime>7.1")
+    expect(ui(".cue.active .cue-no")).to_have_text("03")
+    expect(ui("#overlayText")).to_contain_text("树叶")
+    assert timeline.evaluate("e=>e.scrollLeft>0 && e.scrollLeft===e.scrollWidth-e.clientWidth")
+    assert transcript.evaluate("e=>e.scrollTop>0 && e.scrollTop===e.scrollHeight-e.clientHeight")
+    # Advance the media clock without invoking the editor's explicit jump action.
+    click("locatePlayhead")
+    expect(ui("#playhead")).to_be_in_viewport()
+    ui("#media").evaluate("v=>v.currentTime=21.2")
+    expect(ui(".cue.active .cue-no")).to_have_text("07")
+    expect(ui("#playhead")).to_be_in_viewport()
+    expect(ui("#locatePlayhead")).to_be_hidden()
+    assert transcript.evaluate("e=>e.scrollTop===e.scrollHeight-e.clientHeight")
+    click("locate")
+    expect(ui(".cue.active")).to_be_in_viewport()
+    assert ui("#media").evaluate("v=>!v.paused")
+
+    # A horizontal trackpad scroll leaves transcript following enabled.
+    timeline.hover()
+    page.mouse.wheel(-1600,0)
+    expect(ui("#locatePlayhead")).to_be_visible()
+    ui("#media").evaluate("v=>v.currentTime=34.8")
+    expect(ui(".cue.active .cue-no")).to_have_text("11")
+    expect(ui(".cue.active")).to_be_in_viewport()
+    assert timeline.evaluate("e=>e.scrollLeft===0")
+    press("ArrowUp")
+    expect(ui("#playhead")).to_be_in_viewport()
+    expect(ui("#locatePlayhead")).to_be_hidden()
+
 def editing():
     click("sideToggle")
     click("precision")
@@ -553,7 +593,7 @@ if __name__=="__main__":
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="chrome",headless=True)
         print("Offline Chrome",browser.version,APP.name,flush=True)
-        for case in (playback,editing,delivery,files,responsive,desktop,timing,creation,longscript,during_draft,demo):
+        for case in (playback,scrolling,editing,delivery,files,responsive,desktop,timing,creation,longscript,during_draft,demo):
             if len(sys.argv)<3 or case.__name__ in sys.argv[2:]:
                 run(case,browser)
         browser.close()
