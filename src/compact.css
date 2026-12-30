@@ -10,6 +10,9 @@ body{overflow:auto}
 #zoomSlider{width:68px;min-width:24px;flex:1}
 #zoomSlider::-webkit-slider-thumb{background:var(--text);height:10px;width:10px;margin-top:-3.5px}
 .focused #zoomTools{display:none}
+.transport #locatePlayhead{color:var(--accent);background:var(--accent-low);font-size:12px}
+.focused #locatePlayhead,.expanded #locatePlayhead{display:none}
+@media(max-width:1100px){#locatePlayhead span{display:none}}
 @media(max-width:1350px){#timelineTools{gap:5px}#timelineTools .icon-btn{width:30px;height:30px}#timelineTools .bar-sep{margin-inline:3px}#zoomTools{padding-left:7px;margin-left:2px;width:150px}}
 @media(max-width:1100px){#timelineTools [data-act=offset],#timelineTools [data-act=edit]{display:none}}
 @media(max-width:1000px){#zoomTools{width:114px}#zoomTools .icon-btn{width:23px}}

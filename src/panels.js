@@ -9,7 +9,7 @@ function renderRail(){
   syncPanelButton();
 }
 function switchTab(id){
-  revealPanel();state.tab=id;state.manualScroll=0;closePop();
+  revealPanel();state.tab=id;closePop();
   renderRail();renderPanel(true);updateStatusBar();
   if(id==='captions')focusRow(true);
 }
@@ -62,9 +62,8 @@ function rowList(){
       emptyBlock('lock','还没有锁定的字幕','在字幕的「更多操作」中可以锁定已确认的句子。');
   list.innerHTML=data.length?data.map(({c,i})=>rowHTML(c,i)).join(''):msg;
   if($('#resultCount'))$('#resultCount').textContent=data.length+' 条';
-  list.onscroll=()=>{hideTip();if(!isSample())drawFilm();};
+  list.onscroll=()=>{transcriptScroll.observe(list);hideTip();if(!isSample())drawFilm();};
   if(!isSample())drawFilm();
-  list.onwheel=()=>state.manualScroll=Date.now()+2000;
 }
 function captionPanel(){
   const count=state.filter==='all'?rows().length:state.filter==='review'?issues().length:rows().filter(c=>c.locked).length;
@@ -80,9 +79,9 @@ function captionPanel(){
 }
 function focusRow(force=false){
   const list=$('#rowList'),item=$('#rowList .cue.active');
-  if(!list||!item||!force&&state.manualScroll>Date.now())return;
+  if(!list||!item||!force&&transcriptScroll.manual)return;
   const y=item.getBoundingClientRect().top-list.getBoundingClientRect().top;
-  if(y<0||y+item.offsetHeight>list.clientHeight+1)list.scrollTop+=y-Math.max(0,(list.clientHeight-item.offsetHeight)*.39);
+  if(y<0||y+item.offsetHeight>list.clientHeight+1)transcriptScroll.move(list,list.scrollTop+y-Math.max(0,(list.clientHeight-item.offsetHeight)*.39));
 }
 function renderPanel(reset=false){
   const old=reset?0:($('.scroll',panel)?.scrollTop||0);
@@ -90,7 +89,10 @@ function renderPanel(reset=false){
   panel.innerHTML=views[state.tab]();
   if(state.tab==='captions')rowList();
   const list=$('.scroll',panel);
-  if(list)list.scrollTop=old;
+  if(state.tab==='captions'){
+    if(reset)transcriptScroll.resume(list);
+    transcriptScroll.move(list,old);
+  }else if(list)list.scrollTop=old;
 }
 function projectPanel(){
   const items=state.projects.slice().sort((a,b)=>b.updated-a.updated).map(p=>{

@@ -26,6 +26,8 @@ import { Button } from "./controls"
 import { scriptChange, scripts, type Script, type Source } from "./conversion"
 import {
   captionModes,
+  canRetry,
+  needsNewDraft,
   textLanguage,
   clock,
   languages,
@@ -460,11 +462,13 @@ function Tracks({ project }: { project: Project }) {
         <span>原声语种</span>
         <Language value={language} onChange={chooseLanguage} />
       </div>
-      {(info.jobId || !!project.cues.length) && (
+      {(canRetry(project) || needsNewDraft(project)) && (
         <p className="hint">
           {info.detectedLanguage &&
             "上次识别语种为" + (languages[info.detectedLanguage] ?? info.detectedLanguage) + "。"}
-          重新识别会另建一份稿件。当前字幕和手动修改将保留在项目列表中。
+          {canRetry(project)
+            ? "将从头识别并沿用当前项目。已有的识别结果可在「历史稿」中查看。"
+            : "重新识别会另建一份稿件。当前字幕和手动修改将保留在项目列表中。"}
         </p>
       )}
       <Footer>

@@ -4,14 +4,15 @@
 
 [首版产品需求](docs/PRD.md)　·　[需求评审稿 PDF](docs/EZ-Subtitle-PRD.pdf)　·　[技术选型](docs/TECH_STACK.md)　·　[系统与交互设计](docs/DESIGN.md)　·　[桌面设计稿 PDF](design/EZ-Subtitle-Design.pdf)
 
-## Windows 工作台 0.2.0
+## Windows 工作台 0.2.0+1
 
 [Rust 与 Tauri 2 宿主](src-tauri/)和 [React 工作台](app/)已接入本地语音识别和中日双向翻译。拖入一部没有字幕的影片，单音轨自动出稿，多音轨可试听和选择。双击改字，按 R 回听，拖动时间线边界调时，按 Ctrl+E 保存同名 UTF-8 SRT。模型准备好后可离线使用。
 
-- **直接运行**　打开 `release\EZ-Subtitle-0.2.0-Windows-x64\EZ Subtitle.exe`，或运行 `release\EZ-Subtitle-0.2.0-x64-setup.exe`。复制到其他电脑时需完整解压便携 ZIP。构建产物由 Git 忽略。
+- **直接运行**　打开 `release\EZ-Subtitle-0.2.0+1-Windows-x64\EZ Subtitle.exe`，或运行 `release\EZ-Subtitle-0.2.0+1-x64-setup.exe`。复制到其他电脑时需完整解压便携 ZIP。构建产物由 Git 忽略。
 - **首次准备**　请在 Windows 10 / 11 x64 上安装 WebView2。应用首次下载 Whisper small 和 Silero VAD 前会征求同意，合计约 466 MiB。识别和文稿保存在本机。样片使用预置双语文稿，可随时打开。
 - **日语和翻译**　原声语种支持自动检测或手动指定「日语」。出稿或导入字幕后，点「翻译」选日译中或中译日。首次使用机器翻译会单独征求同意，下载 [Hy-MT2-1.8B Q4_K_M](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) 约 1.06 GiB。可补译、重译单句或导入已有译文。支持仅原文、仅译文和双语两种排列顺序。
 - **校对中文**　按 Ctrl+K 搜索「简繁」，预览简体中文、台湾繁体或香港繁体转换。按 Ctrl+Z 可整批撤销。锁定的句子保持原样。
+- **重试与浏览**　未手改的识别任务取消后，换语种重试沿用同一项目。已生成的部分可从「历史稿」找回。播放中可以独立滚动时间轴和文稿，点「回到播放头」或文稿定位按钮恢复跟随。
 - **从源码构建**　准备 Node.js、Rust MSVC、Visual Studio C++ 工具及 Windows SDK，执行 `npm ci` 和 `npm run desktop`。执行 `npm run release` 生成安装包、便携目录、ZIP 与 SHA-256 清单。
 
 [工作台使用、架构及验证记录](docs/STUDIO.md) · [运行组件来源与许可](docs/THIRD_PARTY.md)

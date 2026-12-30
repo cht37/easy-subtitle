@@ -44,6 +44,21 @@ export type Cue = {
   version: number
 }
 export type Project = { info: ProjectInfo; cues: Cue[] }
+export type RecentProject = ProjectInfo & { drafts?: ProjectInfo[] }
+
+export function canRetry({ info, cues }: Project) {
+  return (
+    !!info.jobId &&
+    info.revision === 0 &&
+    ["cancelled", "failed", "silent"].includes(info.stage) &&
+    cues.every((cue) => !cue.edited && !cue.locked && !cue.translation)
+  )
+}
+
+export function needsNewDraft(project: Project) {
+  const { info, cues } = project
+  return !canRetry(project) && (!!info.jobId || !!cues.length || info.revision > 0 || info.stage === "complete")
+}
 export type Edit = { revision: number; removeIds: string[]; insert: Cue[] }
 export type Change = { before: Cue[]; after: Cue[] }
 export type Format = "srt" | "vtt" | "ass" | "txt"

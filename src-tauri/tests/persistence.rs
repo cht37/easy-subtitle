@@ -4,8 +4,8 @@ use ez_subtitle::{
 };
 use std::path::Path;
 
-fn pending(db: &Store) -> String {
-    let info = ProjectInfo::new(
+fn film() -> ProjectInfo {
+    ProjectInfo::new(
         "中文 影片".into(),
         Media {
             path: Some("some.mp4".into()),
@@ -23,7 +23,11 @@ fn pending(db: &Store) -> String {
                 is_default: true,
             }],
         },
-    );
+    )
+}
+
+fn pending(db: &Store) -> String {
+    let info = film();
     let id = info.id.clone();
     db.create(info, vec![]).unwrap();
     db.start(&id, "current", 2, "auto".into()).unwrap();
@@ -108,6 +112,173 @@ fn interrupted_job_recovers_last_commit() {
     assert_eq!(project.info.stage, Stage::Failed);
     assert_eq!(project.info.processed_ms, 4000);
     assert_eq!(project.cues[0].text, "停在这里");
+    db.start(&id, "restart", 2, "en".into()).unwrap();
+    assert!(db.load(&id).unwrap().cues.is_empty());
+    assert_eq!(db.draft("current").unwrap().cues, project.cues);
+}
+
+#[test]
+fn retry_is_atomic_and_preserves_history_without_duplicate_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("重试.sqlite");
+    let db = Store::open(&path).unwrap();
+    let id = pending(&db);
+    let mut first = batch(100, "旧稿");
+    first.language = Some("ja".into());
+    let previous = db.append(&id, "current", first).unwrap().cues;
+    db.finish(&id, "current", Stage::Cancelled, None).unwrap();
+
+    // The duplicate job ID fails after archiving and clearing the old cues.
+    // The transaction must roll all of that back.
+    assert!(db.start(&id, "current", 2, "en".into()).is_err());
+    assert_eq!(db.load(&id).unwrap().cues, previous);
+    assert!(db.list().unwrap()[0].drafts.is_empty());
+    assert_eq!(db.info(&id).unwrap().stage, Stage::Cancelled);
+
+    let retry = db.start(&id, "retry", 2, "en".into()).unwrap();
+    assert_eq!(retry.processed_ms, 0);
+    assert!(retry.detected_language.is_none());
+    assert!(db.append(&id, "current", batch(2200, "过期")).is_err());
+    assert!(db.finish(&id, "current", Stage::Cancelled, None).is_err());
+    assert!(db.load(&id).unwrap().cues.is_empty());
+    db.append(&id, "retry", batch(200, "新稿")).unwrap();
+    db.finish(&id, "retry", Stage::Complete, None).unwrap();
+    assert!(db.start(&id, "again", 2, "ja".into()).is_err());
+    drop(db);
+
+    let db = Store::open(&path).unwrap();
+    let list = db.list().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].info.id, id);
+    assert_eq!(list[0].info.language, "en");
+    assert_eq!(list[0].drafts.len(), 1);
+    assert_eq!(list[0].drafts[0].detected_language.as_deref(), Some("ja"));
+    assert_eq!(db.draft("current").unwrap().cues, previous);
+    let result = db.load(&id).unwrap();
+    assert_eq!(result.cues.len(), 1);
+    assert_eq!(result.cues[0].text, "新稿");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("projects"), 1);
+    assert_eq!(count("jobs"), 2);
+    assert_eq!(count("recognition_drafts"), 1);
+    db.remove(&id).unwrap();
+    for table in ["projects", "cues", "recognition_drafts", "jobs", "segments"] {
+        assert_eq!(count(table), 0);
+    }
+}
+
+#[test]
+fn empty_failed_or_silent_retries_keep_one_project_and_no_empty_snapshots() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let id = pending(&db);
+    db.finish(&id, "current", Stage::Silent, Some("无声".into()))
+        .unwrap();
+    let next = db.start(&id, "second", 2, "ja".into()).unwrap();
+    assert!(next.error.is_none());
+    assert_eq!(next.processed_ms, 0);
+    db.finish(&id, "second", Stage::Failed, Some("中断".into()))
+        .unwrap();
+    db.start(&id, "third", 2, "en".into()).unwrap();
+    let recent = db.list().unwrap();
+    assert_eq!(recent.len(), 1);
+    assert!(recent[0].drafts.is_empty());
+}
+
+#[test]
+fn old_cancelled_projects_are_accessible_beside_the_newer_result() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let id = pending(&db);
+    let old = db.append(&id, "current", batch(100, "初稿")).unwrap();
+    db.finish(&id, "current", Stage::Cancelled, None).unwrap();
+    // Old releases used a separate project for each attempt.
+    let next = db.create(film(), vec![]).unwrap().info.id;
+    db.start(&next, "second", 2, "en".into()).unwrap();
+    db.append(&next, "second", batch(200, "新稿")).unwrap();
+    db.finish(&next, "second", Stage::Complete, None).unwrap();
+    let recent = db.list().unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].info.id, next);
+    assert_eq!(recent[0].drafts[0].id, id);
+    assert_eq!(db.draft("current").unwrap().cues, old.cues);
+    assert_eq!(db.load(&id).unwrap().cues, old.cues);
+    let mut reimport = film();
+    reimport.import_key = Some("same-video".into());
+    assert_eq!(db.create(reimport, vec![]).unwrap().info.id, next);
+    assert_eq!(db.list().unwrap().len(), 1);
+
+    let mut cue = old.cues[0].clone();
+    cue.text = "保留手改".into();
+    db.edit(
+        &id,
+        Edit {
+            revision: 0,
+            remove_ids: vec![cue.id.clone()],
+            insert: vec![cue],
+        },
+    )
+    .unwrap();
+    assert!(db.draft("current").is_err());
+    assert_eq!(db.list().unwrap().len(), 2);
+    assert!(db.start(&id, "third", 2, "zh".into()).is_err());
+}
+
+#[test]
+fn separate_media_tracks_and_completed_projects_keep_their_own_entries() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let id = pending(&db);
+    db.finish(&id, "current", Stage::Cancelled, None).unwrap();
+    for (i, (path, track)) in [("other/some.mp4", 2), ("some.mp4", 3), ("some.mp4", 3)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut info = film();
+        info.media.path = Some(path.into());
+        info.media.tracks[0].index = track;
+        let project = db.create(info, vec![]).unwrap().info.id;
+        let job = format!("track-{i}");
+        db.start(&project, &job, track, "ja".into()).unwrap();
+        db.finish(&project, &job, Stage::Complete, None).unwrap();
+    }
+    assert_eq!(db.list().unwrap().len(), 4);
+}
+
+#[test]
+fn repeated_file_imports_reopen_edits_but_different_inputs_are_separate() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let create = |key: &str, text: &str| {
+        let mut info = film();
+        info.import_key = Some(key.into());
+        let mut cues = vec![];
+        if !text.is_empty() {
+            info.stage = Stage::Complete;
+            cues.push(Cue::new(10, 500, text.into()));
+        }
+        db.create(info, cues).unwrap()
+    };
+    let video = create("video", "");
+    assert_eq!(video.info.id, create("video", "").info.id);
+    let pair = create("video+srt", "字幕");
+    let mut cue = pair.cues[0].clone();
+    cue.text = "已校对".into();
+    db.edit(
+        &pair.info.id,
+        Edit {
+            revision: 0,
+            remove_ids: vec![cue.id.clone()],
+            insert: vec![cue],
+        },
+    )
+    .unwrap();
+    let saved = create("video+srt", "字幕");
+    assert_eq!(pair.info.id, saved.info.id);
+    assert_eq!(saved.cues[0].text, "已校对");
+    assert_ne!(saved.info.id, create("video+changed-srt", "新文件").info.id);
+    assert_ne!(video.info.id, create("changed-video", "").info.id);
+    assert_eq!(db.list().unwrap().len(), 4);
 }
 
 #[test]

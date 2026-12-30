@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
+import { defaultRangeExtractor, elementScroll, useVirtualizer } from "@tanstack/react-virtual"
 import {
   ArrowRight,
   ChevronDown,
@@ -35,7 +35,7 @@ import {
   useStudio,
   type Filter,
 } from "./studio"
-import { player } from "./player"
+import { player, useClock } from "./player"
 
 const filters: Record<Filter, string> = {
   all: "全部字幕",
@@ -334,6 +334,9 @@ export function Transcript() {
   const list = useMemo(() => filterCues(cues, filter, query), [cues, filter, query])
   const indexes = useMemo(() => new Map(cues.map((c, i) => [c.id, i + 1])), [cues])
   const container = useRef<HTMLDivElement>(null)
+  const manual = useClock((s) => s.manualTranscript)
+  const expectedTop = useRef(0)
+  useEffect(() => () => player.browse("manualTranscript", false), [])
   const { height } = useSize(container)
   const draftId = useStudio((s) => s.draft?.id)
   const draftIndex = draftId ? list.findIndex((c) => c.id === draftId) : -1
@@ -341,6 +344,12 @@ export function Transcript() {
   const rows = useVirtualizer({
     count: list.length,
     getScrollElement: () => container.current,
+    scrollToFn(offset, options, instance) {
+      // Remember the actual, possibly clamped offset. Programmatic moves
+      // emit the same scroll events as a wheel or a scrollbar drag.
+      elementScroll(offset, options, instance)
+      expectedTop.current = container.current?.scrollTop ?? 0
+    },
     estimateSize: () => 53,
     getItemKey: (i) => list[i].id,
     overscan: 4,
@@ -352,12 +361,13 @@ export function Transcript() {
     },
   })
   function locate() {
+    player.browse("manualTranscript", false)
     if (activeIndex >= 0) rows.scrollToIndex(activeIndex, { align: "auto" })
     else if (cue) set({ query: "", filter: "all" })
   }
   useLayoutEffect(() => {
-    if (activeIndex >= 0) rows.scrollToIndex(activeIndex, { align: "auto" })
-  }, [activeIndex, precision, rows, height])
+    if (!manual && activeIndex >= 0) rows.scrollToIndex(activeIndex, { align: "auto" })
+  }, [activeIndex, manual, precision, rows, height])
   return (
     <aside className="transcript">
       <header>
@@ -382,14 +392,30 @@ export function Transcript() {
           active={precision}
           onClick={() => set({ precision: !precision })}
         />
-        <Button icon={Crosshair} label="定位选中字幕" onClick={locate} />
+        <Button
+          icon={Crosshair}
+          label="定位选中字幕"
+          title={manual ? "定位选中字幕并恢复跟随" : undefined}
+          className={manual ? "resume-transcript" : ""}
+          onClick={locate}
+        />
         <Button icon={Search} label="查找和替换  Ctrl+F" active={find} onClick={toggleFind} />
         <Button icon={Plus} label="添加字幕  N" onClick={addCue} />
         <Button icon={Copy} label="复制全文" disabled={!cues.length} onClick={() => void copyAll()} />
         <Button icon={X} label="收起文稿" onClick={() => set({ sidebar: false })} />
       </header>
       {find && <SearchBar cues={list} />}
-      <div className="row-scroller" ref={container}>
+      <div
+        className="row-scroller"
+        ref={container}
+        onScroll={(event) => {
+          const el = event.currentTarget
+          const end = el.scrollHeight - el.clientHeight
+          const clamped = expectedTop.current > end && Math.abs(el.scrollTop - end) < 1
+          if (!clamped && el.scrollTop !== expectedTop.current) player.browse("manualTranscript", true)
+          expectedTop.current = el.scrollTop
+        }}
+      >
         {list.length ? (
           <div style={{ height: rows.getTotalSize(), position: "relative" }}>
             {rows.getVirtualItems().map((v) => {

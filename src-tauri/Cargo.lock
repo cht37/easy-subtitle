@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "ez-subtitle"
-version = "0.2.0"
+version = "0.2.0+1"
 dependencies = [
  "anyhow",
  "hex",

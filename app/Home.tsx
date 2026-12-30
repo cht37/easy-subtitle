@@ -1,9 +1,10 @@
-import { useRef, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Cpu,
   FilePlus2,
   FolderOpen,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react"
 import { api, native, samples } from "./api"
 import { Button, Menu, Shot } from "./controls"
-import { clock, languages, type ProjectInfo } from "./domain"
+import { clock, languages, type ProjectInfo, type RecentProject } from "./domain"
 import { dialog, fail, importNative, openSample, refresh, reopen, set, useStudio } from "./studio"
 
 export function choose() {
@@ -44,8 +45,75 @@ export function Language({ value, onChange }: { value?: string; onChange?: (lang
   )
 }
 
-export function Recent({ items }: { items: ProjectInfo[] }) {
+function DraftPreview({ drafts, projectId }: { drafts: ProjectInfo[]; projectId: string }) {
+  const panel = useRef<HTMLElement>(null)
+  const [selected, select] = useState(drafts[0].jobId)
+  const draft = drafts.find((item) => item.jobId === selected) ?? drafts[0]
+  const [preview, show] = useState<{ job: string; text?: string; error?: string }>()
+  const [copied, copiedJob] = useState("")
+  const pending = useStudio((s) => !!s.job)
+  const job = draft.jobId
+  useEffect(() => {
+    if (!job) return
+    let active = true
+    api.previewDraft(job).then(
+      (text) => active && show({ job, text }),
+      (error) => active && show({ job, error: String(error) }),
+    )
+    return () => {
+      active = false
+    }
+  }, [job])
+  const result = preview?.job === job ? preview : undefined
+  useLayoutEffect(() => {
+    if (result) panel.current?.scrollIntoView({ block: "nearest" })
+  }, [result])
+  async function copy() {
+    if (!job || !result?.text) return
+    try {
+      await navigator.clipboard.writeText(result.text)
+      copiedJob(job)
+    } catch {
+      fail("无法访问剪贴板，请选中历史稿内容后按 Ctrl+C 复制")
+    }
+  }
+  return (
+    <section className="draft-history" aria-label="识别历史稿" ref={panel}>
+      <div className="draft-actions">
+        <select
+          aria-label="选择历史稿"
+          value={job ?? ""}
+          onChange={(event) => {
+            select(event.target.value)
+            copiedJob("")
+          }}
+        >
+          {drafts.map((item) => (
+            <option key={item.jobId} value={item.jobId ?? ""}>
+              {new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })} ·{" "}
+              {languages[item.language] ?? item.language}
+            </option>
+          ))}
+        </select>
+        {draft.id !== projectId && (
+          <Button disabled={pending} onClick={() => void reopen(draft.id)}>
+            打开原稿
+          </Button>
+        )}
+        <Button icon={copied === job ? Check : Copy} disabled={!result?.text} onClick={copy}>
+          {copied === job ? "已复制" : "复制 SRT"}
+        </Button>
+      </div>
+      <pre className="draft-preview" tabIndex={0} key={job}>
+        {result ? result.error || result.text || "本次识别尚未生成字幕" : "正在读取历史稿…"}
+      </pre>
+    </section>
+  )
+}
+
+export function Recent({ items }: { items: RecentProject[] }) {
   const [removing, remove] = useState("")
+  const [expanded, expand] = useState("")
   const current = useStudio((s) => s.project?.info.id)
   const pending = useStudio((s) => s.job)
   async function confirm(id: string) {
@@ -61,50 +129,65 @@ export function Recent({ items }: { items: ProjectInfo[] }) {
   return (
     <div className="recent-list">
       {items.map((p) => (
-        <div className="recent-item" key={p.id}>
-          <button className="open-recent" onClick={() => void reopen(p.id)} disabled={!!pending}>
-            <Shot info={p} at={p.media.sample === "color" ? 8000 : 0} className="recent-shot" />
-            <div className="min-w-0 grow">
-              <strong className="truncate">{p.name}</strong>
-              <span>
-                {p.media.sample ? "样片 · " : ""}
-                {clock(p.media.durationMs, 0)} ·{" "}
-                {p.stage === "complete" ? "已保存" : p.stage === "waiting" ? "待识别" : "未完成"}
-              </span>
-            </div>
-            {removing !== p.id && (
-              <time>
-                {new Date(p.updatedAt).toLocaleString("zh-CN", {
-                  month: "numeric",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                })}
-              </time>
-            )}
-          </button>
-          {removing === p.id ? (
-            <div className="flex items-center gap-1">
-              <span className="quiet">仅移除稿件？</span>
+        <Fragment key={p.id}>
+          <div className="recent-item">
+            <button className="open-recent" onClick={() => void reopen(p.id)} disabled={!!pending}>
+              <Shot info={p} at={p.media.sample === "color" ? 8000 : 0} className="recent-shot" />
+              <div className="min-w-0 grow">
+                <strong className="truncate">{p.name}</strong>
+                <span>
+                  {p.media.sample ? "样片 · " : ""}
+                  {clock(p.media.durationMs, 0)} ·{" "}
+                  {p.stage === "complete" ? "已保存" : p.stage === "waiting" ? "待识别" : "未完成"}
+                </span>
+              </div>
+              {removing !== p.id && (
+                <time>
+                  {new Date(p.updatedAt).toLocaleString("zh-CN", {
+                    month: "numeric",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </time>
+              )}
+            </button>
+            {!!p.drafts?.length && removing !== p.id && (
               <Button
-                className="danger"
-                icon={Check}
-                title="确定移除稿件"
-                onClick={() => void confirm(p.id)}
+                className="draft-toggle"
+                aria-expanded={expanded === p.id}
+                onClick={() => expand(expanded === p.id ? "" : p.id)}
+              >
+                历史稿 · {p.drafts.length}
+                <ChevronDown size={13} />
+              </Button>
+            )}
+            {removing === p.id ? (
+              <div className="flex items-center gap-1">
+                <span className="quiet">
+                  {p.drafts?.some((draft) => draft.id === p.id) ? "移除稿件和历史稿？" : "仅移除稿件？"}
+                </span>
+                <Button
+                  className="danger"
+                  icon={Check}
+                  title="确定移除稿件"
+                  onClick={() => void confirm(p.id)}
+                />
+                <Button icon={X} title="取消移除" onClick={() => remove("")} />
+              </div>
+            ) : (
+              <Button
+                icon={Trash2}
+                label={"移除 " + p.name}
+                className="remove-item"
+                disabled={!!pending}
+                onClick={() => remove(p.id)}
               />
-              <Button icon={X} title="取消移除" onClick={() => remove("")} />
-            </div>
-          ) : (
-            <Button
-              icon={Trash2}
-              label={"移除 " + p.name}
-              className="remove-item"
-              disabled={!!pending}
-              onClick={() => remove(p.id)}
-            />
-          )}
-        </div>
+            )}
+          </div>
+          {expanded === p.id && !!p.drafts?.length && <DraftPreview drafts={p.drafts} projectId={p.id} />}
+        </Fragment>
       ))}
       {!items.length && <p className="quiet empty-recent">还没有保存的稿件</p>}
     </div>

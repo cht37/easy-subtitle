@@ -72,12 +72,14 @@ function guideDialog(){
 }
 function settingsDialog(){
   const choices=[
-    ['follow','文稿跟随播放','播放到下一句时，自动滚动到当前字幕。'],
+    ['follow','文稿跟随播放','手动滚动后暂停跟随，点「回到当前字幕」恢复。'],
     ['autoplay','单击字幕时回听','选中文稿中的一句后，自动播完这一句。'],
     ['snap','时间线吸附','拖动边界时对齐相邻字幕或 0.1 秒刻度。']
   ];
   showModal('偏好设置',choices.map(([key,name,sub])=>`<label class="pref"><span><strong>${name}</strong><small>${sub}</small></span><input type="checkbox" class="toggle" data-pref="${key}" ${state.prefs[key]?'checked':''}></label>`).join('')+`<div class="info-box">${icon('hard-drive',18)}<span><strong>项目保存在当前浏览器</strong><small>刷新后会恢复文稿、样式和进度。本地媒体需要重新关联，清除浏览器数据会移除项目。请及时导出。</small></span></div>`,button('save','保存设置','check','primary'),()=>{
+    const wasFollowing=state.prefs.follow;
     for(const n of $$('[data-pref]'))state.prefs[n.dataset.pref]=n.checked;
+    if(!wasFollowing&&state.prefs.follow){transcriptScroll.resume($('#rowList'));focusRow();}
     closeModal();updateToolStates();if(persist())toast('偏好设置已保存');
   });
 }

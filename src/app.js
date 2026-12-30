@@ -82,7 +82,7 @@ function handleAction(act,el){
     case 'precision':return setLayout(!state.prefs.precision);
     case 'fineLayout':case 'readLayout':state.tab='captions';return setLayout(act==='fineLayout');
     case 'resetLayout':return setLayout(false,true);
-    case 'density':state.prefs.roomy=!state.prefs.roomy;panelLayout();persist();focusRow(true);break;
+    case 'density':state.prefs.roomy=!state.prefs.roomy;panelLayout();persist();focusRow();break;
     case 'stepBack':case 'stepForward':pausePlayback();return seek(state.p.at+(act==='stepBack'?-.1:.1));
     case 'hidePane':return toggleSide();
     case 'sideToggle':if(!el)return toggleSide();if(state.tab!=='captions')return switchTab('captions');return toggleSide();
@@ -167,9 +167,13 @@ function handleAction(act,el){
     case 'jump':return playOrSelect(c,state.prefs.autoplay&&!c?.pending);
     case 'listen':return playOrSelect(c,true);
     case 'locate':
-      state.manualScroll=0;
-      if(!$('#rowList .cue.active')){state.filter='all';state.query='';renderPanel(true);}
-      ensurePlayhead(true);focusRow(true);break;
+    case 'locatePlayhead':
+      if(act==='locate'){
+        transcriptScroll.resume($('#rowList'));
+        if(!$('#rowList .cue.active')){state.filter='all';state.query='';renderPanel(true);}
+        focusRow(true);
+      }
+      timelineScroll.resume(scrollArea);ensurePlayhead(true);movePlayhead();break;
     case 'filter':state.filter=val;renderPanel(true);break;
     case 'resetFilter':state.filter='all';state.query='';renderPanel(true);focusRow(true);break;
     case 'search':return findCommand();
@@ -281,7 +285,7 @@ function events(){
   document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&state.full)fullscreen(false);});
   panel.addEventListener('input',e=>{
     const node=e.target;
-    if(node.id==='query'){state.query=node.value;rowList();$('#rowList').scrollTop=0;}
+    if(node.id==='query'){state.query=node.value;rowList();transcriptScroll.move($('#rowList'),0);}
     if(node.id==='replace')state.replacement=node.value;
     if(node.dataset.style){
       if(!node.dataset.started){checkpoint('更改字幕样式');node.dataset.started='1';}

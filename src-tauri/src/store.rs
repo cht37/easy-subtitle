@@ -5,10 +5,22 @@ use crate::{
     subtitles::validate,
 };
 use anyhow::{ensure, Context, Result};
-use rusqlite::{params, Connection};
-use std::{collections::HashSet, path::Path, sync::Mutex};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Mutex,
+};
 
 pub struct Store(Mutex<Connection>);
+
+#[derive(Serialize)]
+pub struct RecentProject {
+    #[serde(flatten)]
+    pub info: ProjectInfo,
+    pub drafts: Vec<ProjectInfo>,
+}
 
 fn read_info(db: &Connection, id: &str) -> Result<ProjectInfo> {
     let json: String = db
@@ -91,6 +103,10 @@ impl Store {
             CREATE TABLE IF NOT EXISTS segments(
                 id TEXT PRIMARY KEY,job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS recognition_drafts(
+                job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                info TEXT NOT NULL,cues TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cues(
                 project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,id TEXT NOT NULL,
                 start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,payload TEXT NOT NULL,
@@ -116,11 +132,74 @@ impl Store {
             .map_err(|_| anyhow::anyhow!("项目数据库不可用，请重新启动"))
     }
 
-    pub fn list(&self) -> Result<Vec<ProjectInfo>> {
+    pub fn list(&self) -> Result<Vec<RecentProject>> {
         let db = self.db()?;
+        // Only fetch metadata here. Even a long draft is read lazily on request.
+        let mut history: HashMap<String, Vec<ProjectInfo>> = HashMap::new();
+        let mut archived = db.prepare("SELECT info FROM recognition_drafts ORDER BY rowid DESC")?;
+        for row in archived.query_map([], |r| r.get::<_, String>(0))? {
+            let info: ProjectInfo = serde_json::from_str(&row?)?;
+            history.entry(info.id.clone()).or_default().push(info);
+        }
         let mut q = db.prepare("SELECT info FROM projects ORDER BY updated DESC, rowid DESC")?;
         let rows = q.query_map([], |r| r.get::<_, String>(0))?;
-        rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+        let mut recent: Vec<RecentProject> = Vec::new();
+        let mut newer = HashMap::new();
+        for row in rows {
+            let info: ProjectInfo = serde_json::from_str(&row?)?;
+            let drafts = history.remove(&info.id).unwrap_or_default();
+            // Old builds forked even an untouched, cancelled attempt. Keep the
+            // original rows intact and link only earlier attempts on the same track.
+            if let (Some(path), Some(_), None) = (&info.media.path, &info.job_id, &info.import_key)
+            {
+                let key = (path.clone(), info.media.duration_ms, info.track);
+                if info.can_retry() {
+                    if let Some(&i) = newer.get(&key) {
+                        let parent: &mut RecentProject = &mut recent[i];
+                        parent.drafts.push(info);
+                        parent.drafts.extend(drafts);
+                        continue;
+                    }
+                }
+                newer.insert(key, recent.len());
+            }
+            recent.push(RecentProject { info, drafts });
+        }
+        for project in &mut recent {
+            project
+                .drafts
+                .sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+        }
+        Ok(recent)
+    }
+
+    pub fn draft(&self, job: &str) -> Result<Project> {
+        let db = self.db()?;
+        let saved = db
+            .query_row(
+                "SELECT info,cues FROM recognition_drafts WHERE job=?1",
+                [job],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((info, cues)) = saved {
+            return Ok(Project {
+                info: serde_json::from_str(&info)?,
+                cues: serde_json::from_str(&cues)?,
+            });
+        }
+        // Older releases stored the unfinished attempt as a separate project.
+        let id: String =
+            db.query_row("SELECT project FROM jobs WHERE id=?1", [job], |r| r.get(0))?;
+        let info = read_info(&db, &id)?;
+        ensure!(
+            info.can_retry() && info.job_id.as_deref() == Some(job),
+            "历史稿已变更，请重新打开项目列表"
+        );
+        Ok(Project {
+            info,
+            cues: read_cues(&db, &id)?,
+        })
     }
 
     pub fn load(&self, id: &str) -> Result<Project> {
@@ -137,8 +216,44 @@ impl Store {
 
     pub fn create(&self, info: ProjectInfo, cues: Vec<Cue>) -> Result<Project> {
         validate(&cues, info.media.duration_ms)?;
+        // A legacy project has no source fingerprint. Never treat an input
+        // last changed after that project's last save as the old recording.
+        let modified = if info.import_key.is_some() && cues.is_empty() {
+            info.media
+                .path
+                .as_ref()
+                .and_then(|p| p.metadata().ok()?.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+                .unwrap_or_default()
+        } else {
+            0
+        };
         let mut db = self.db()?;
         let tx = db.transaction()?;
+        if let Some(key) = &info.import_key {
+            // Match the exact input set. A legacy video has no fingerprint,
+            // so require a matching path, duration and a media-only import.
+            let existing: Option<String> = tx.query_row(
+                "SELECT id FROM projects WHERE json_extract(info,'$.importKey')=?1 OR
+                 (?2 AND json_extract(info,'$.importKey') IS NULL AND updated>=?5 AND
+                  json_extract(info,'$.media.path')=?3 AND json_extract(info,'$.media.durationMs')=?4 AND
+                  (json_extract(info,'$.jobId') IS NOT NULL OR json_extract(info,'$.stage')='waiting'))
+                 ORDER BY json_extract(info,'$.importKey') IS NOT NULL DESC,updated DESC,rowid DESC LIMIT 1",
+                params![
+                    key, cues.is_empty(),
+                    info.media.path.as_ref().map(|p| p.to_string_lossy()),
+                    i64::try_from(info.media.duration_ms)?, modified
+                ],
+                |r| r.get(0),
+            ).optional()?;
+            if let Some(id) = existing {
+                return Ok(Project {
+                    info: read_info(&tx, &id)?,
+                    cues: read_cues(&tx, &id)?,
+                });
+            }
+        }
         save_info(&tx, &info)?;
         insert_cues(&tx, &info.id, &cues)?;
         tx.commit()?;
@@ -163,10 +278,37 @@ impl Store {
         let tx = db.transaction()?;
         let mut info = read_info(&tx, project)?;
         info.media.check_track(track)?;
-        ensure!(
-            info.job_id.is_none() && read_cues(&tx, project)?.is_empty(),
-            "请先保留当前稿件，在新项目中重新识别"
-        );
+        let cues = read_cues(&tx, project)?;
+        if info.can_retry() {
+            ensure!(
+                cues.iter()
+                    .all(|c| !c.edited && !c.locked && c.translation.is_empty()),
+                "请保留修改过的稿件，在新项目中重新识别"
+            );
+            // Archive, clear the visible cues and start the replacement job
+            // together. A failure anywhere rolls the entire retry back.
+            if !cues.is_empty() {
+                tx.execute(
+                    "INSERT INTO recognition_drafts(job,info,cues) VALUES(?1,?2,?3)",
+                    params![
+                        info.job_id,
+                        serde_json::to_string(&info)?,
+                        serde_json::to_string(&cues)?
+                    ],
+                )?;
+                tx.execute("DELETE FROM cues WHERE project=?1", [project])?;
+            }
+        } else {
+            ensure!(
+                info.stage == Stage::Waiting
+                    && info.job_id.is_none()
+                    && cues.is_empty()
+                    && info.revision == 0,
+                "请先保留当前稿件，在新项目中重新识别"
+            );
+        }
+        info.processed_ms = 0;
+        info.detected_language = None;
         info.track = Some(track);
         info.language = language;
         info.stage = Stage::Reading;

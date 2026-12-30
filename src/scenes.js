@@ -180,7 +180,7 @@ function layoutControl(){
 function focusMode(){
   $('#studio').classList.toggle('focused');
   layoutControl();hideScrub();
-  requestAnimationFrame(()=>{fitFrame();renderTimeline();ensurePlayhead(true);focusRow(true);});
+  requestAnimationFrame(()=>{fitFrame();renderTimeline();ensurePlayhead(true);focusRow();});
 }
 function workflowMenu(el){
   openPop(el,'<div class="menu-caption">EZ Subtitle</div>'+menuItem('command','搜索命令或字幕','search')+menuItem('projects','我的项目','folder')+menuItem('demo','从头体验','circle-play')+

@@ -7,7 +7,8 @@ use ez_subtitle::{
     engine::Engine,
     media::Tools,
     models::{ModelGroup, ModelStatus, Models},
-    store::Store,
+    store::{RecentProject, Store},
+    subtitles,
     translation::{Progress, Report, Target},
 };
 use serde::Serialize;
@@ -237,8 +238,21 @@ async fn save_edit(studio: State<'_, Studio>, project_id: String, edit: Edit) ->
 }
 
 #[tauri::command]
-async fn list_projects(studio: State<'_, Studio>) -> Response<Vec<ProjectInfo>> {
+async fn list_projects(studio: State<'_, Studio>) -> Response<Vec<RecentProject>> {
     Ok(studio.store.list()?)
+}
+
+#[tauri::command]
+async fn preview_draft(studio: State<'_, Studio>, job_id: String) -> Response<String> {
+    let draft = studio.store.draft(&job_id)?;
+    if draft.cues.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(subtitles::render(
+        &draft.cues,
+        draft.info.media.duration_ms,
+        &Default::default(),
+    )?)
 }
 
 #[tauri::command]
@@ -300,6 +314,7 @@ pub fn run() {
             cancel_task,
             save_edit,
             list_projects,
+            preview_draft,
             load_project,
             remove_project,
             fork_project,
