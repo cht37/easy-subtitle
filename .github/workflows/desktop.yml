@@ -1,0 +1,109 @@
+name: Desktop builds
+
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows x64
+            runner: windows-2025
+            installer: release/EZ-Subtitle-*-x64-setup.exe
+            checksums: release/SHA256SUMS.txt
+          - platform: macOS arm64
+            runner: macos-26
+            installer: release/EZ-Subtitle-*-macOS-arm64.dmg
+            checksums: release/EZ-Subtitle-*-macOS-arm64.dmg.sha256
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+      PYTHONUTF8: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustc -vV
+
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Test frontend
+        run: npm test
+
+      # The macOS helpers build from source. prepare-runtime.sh also validates
+      # their fingerprints and SHA-256 hashes on a cache hit.
+      - name: Cache macOS runtime
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src-tauri/runtime
+            .work/runtime-cache/macos-arm64/fingerprint
+            .work/runtime-cache/macos-arm64/runtime.sha256
+          key: runtime-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('tools/macos/**', 'tools/speech/**', 'tools/translation/**', 'tools/licenses/**', 'assets/*.txt', 'src-tauri/tauri.macos.conf.json') }}
+
+      - name: Build native app and packages
+        run: npm run release
+      - name: Test Rust in release mode
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features cli,custom-protocol
+      - name: Check installer, portable ZIP and bundled translation worker
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python tests/distribution.py --seven-zip (Get-Command 7z.exe).Source
+      - name: Test translation worker in the verified app
+        if: runner.os == 'macOS'
+        run: python tests/translation_worker.py --worker "src-tauri/target/release/bundle/macos/EZ Subtitle.app/Contents/Resources/runtime/translation/ez-translate-worker"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.installer }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload portable ZIP
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: release/EZ-Subtitle-*-Windows-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload SHA-256 checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.checksums }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+      - name: Show SHA-256 checksums
+        shell: bash
+        run: |
+          {
+            echo '### ${{ matrix.platform }} · SHA-256'
+            echo '```'
+            cat ${{ matrix.checksums }}
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -12,6 +12,15 @@
 
 ## 快速开始
 
+### 下载桌面版
+
+登录 GitHub，打开 [Actions → Desktop builds](https://github.com/cht37/easy-subtitle/actions/workflows/desktop.yml)，选择 `main` 上最近一次成功的构建，在页面下方的 **Artifacts** 下载。每次构建的文件保留 3 天，校验值也会显示在运行摘要中。
+
+| 系统 | 下载文件 | SHA-256 校验文件 |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | 安装版 `*-x64-setup.exe` 或便携版 `*-Windows-x64.zip` | `SHA256SUMS.txt` |
+| Mac（Apple Silicon，macOS 14+） | `*-macOS-arm64.dmg` | 同名 `.dmg.sha256` |
+
 ### 先试一段 38 秒的样片
 
 克隆仓库后，用浏览器打开根目录的 [`home.html`](home.html)。拖动播放头，切换「原文」「双语」「译文」，还可以下载[样片的双语 SRT](assets/color.srt)。整个过程无需安装程序或下载模型。
@@ -20,7 +29,7 @@
 
 ### 在 Mac 上处理自己的影片
 
-**Apple Silicon，macOS 14 或更高版本。** 打开本机构建的 DMG，把 EZ Subtitle 拖到「应用程序」。当前构建使用本地临时签名，未做 Apple 开发者签名和公证。也可以按[Mac 版说明](docs/MACOS.md)从源码启动。
+**Apple Silicon，macOS 14 或更高版本。** 打开 DMG，把 EZ Subtitle 拖到「应用程序」。当前构建使用本地临时签名，未做 Apple 开发者签名和公证。也可以按[Mac 版说明](docs/MACOS.md)从源码启动。
 
 按 ⌘O 选片，或在访达中同时选中影片和同名字幕，用 EZ Subtitle 打开。首次使用默认以「对白增强」识别，优先使用 Metal。系统无法直接播放的素材可按需生成临时兼容预览。按 ⌘E 导出字幕。
 
@@ -66,6 +75,8 @@ npm.cmd run desktop
 ## 参与开发
 
 [`app/`](app/) 是 React 与 TypeScript 工作台，[`src-tauri/`](src-tauri/) 是 Rust 与 Tauri 2 桌面宿主。[语音识别](tools/speech/)和[中日翻译](tools/translation/)各自在本机进程中运行。
+
+[桌面构建工作流](.github/workflows/desktop.yml)在每次推送时分别在 Windows 和 macOS 上运行，也可以在 Actions 中点 **Run workflow** 选择分支手动构建。同一分支连续推送时会取消尚未完成的旧构建。两端独立运行测试、打包和验包，通过后上传各自的文件。构建不包含模型权重，也不会自动创建 GitHub Release。
 
 **开发 Mac 桌面版**需要 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。在仓库根目录运行以下命令，首次启动会从校验过的源码构建运行组件。
 
