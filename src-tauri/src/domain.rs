@@ -1,0 +1,205 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioTrack {
+    /// Absolute index in the container, not the index among audio streams.
+    pub index: u32,
+    pub codec: String,
+    pub channels: u32,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub sample: Option<String>,
+    pub duration_ms: u64,
+    pub video_codec: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub tracks: Vec<AudioTrack>,
+}
+
+impl Media {
+    pub fn path(&self) -> anyhow::Result<&std::path::Path> {
+        self.path
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("请先导入影片"))
+    }
+    pub fn default_track(&self) -> Option<u32> {
+        self.tracks
+            .iter()
+            .find(|t| t.is_default)
+            .or(self.tracks.first())
+            .map(|t| t.index)
+    }
+    pub fn check_track(&self, track: u32) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.tracks.is_empty(), "影片没有音轨，无法从声音生成字幕");
+        anyhow::ensure!(
+            self.tracks.iter().any(|t| t.index == track),
+            "找不到所选音轨，请重新选择"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Cue {
+    pub id: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    #[serde(default)]
+    pub translation: String,
+    #[serde(default)]
+    pub source_ids: Vec<String>,
+    #[serde(default)]
+    pub edited: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub version: u64,
+}
+
+impl Cue {
+    pub fn new(start_ms: u64, end_ms: u64, text: String) -> Self {
+        Self {
+            id: id(),
+            start_ms,
+            end_ms,
+            text,
+            translation: String::new(),
+            source_ids: vec![],
+            edited: false,
+            locked: false,
+            version: 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Token {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub id: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    pub tokens: Vec<Token>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Stage {
+    Waiting,
+    Reading,
+    Recognizing,
+    Composing,
+    Complete,
+    Cancelled,
+    Failed,
+    Silent,
+}
+
+impl Stage {
+    pub fn active(self) -> bool {
+        matches!(self, Self::Reading | Self::Recognizing | Self::Composing)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub media: Media,
+    pub track: Option<u32>,
+    pub language: String,
+    pub detected_language: Option<String>,
+    pub job_id: Option<String>,
+    pub stage: Stage,
+    pub processed_ms: u64,
+    pub error: Option<String>,
+    pub updated_at: u64,
+    /// Edit revision only. Appending a stable recognition batch never invalidates an in-flight edit.
+    pub revision: u64,
+}
+
+impl ProjectInfo {
+    pub fn new(name: String, media: Media) -> Self {
+        Self {
+            id: id(),
+            name,
+            track: media.default_track(),
+            media,
+            language: "auto".into(),
+            detected_language: None,
+            job_id: None,
+            stage: Stage::Waiting,
+            processed_ms: 0,
+            error: None,
+            updated_at: now_ms(),
+            revision: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub info: ProjectInfo,
+    pub cues: Vec<Cue>,
+}
+
+pub struct Batch {
+    pub stage: Stage,
+    pub processed_ms: u64,
+    pub language: Option<String>,
+    pub segments: Vec<Segment>,
+    pub cues: Vec<Cue>,
+}
+
+impl Batch {
+    pub fn progress(stage: Stage, processed_ms: u64) -> Self {
+        Self {
+            stage,
+            processed_ms,
+            language: None,
+            segments: Vec::new(),
+            cues: Vec::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Edit {
+    pub revision: u64,
+    pub remove_ids: Vec<String>,
+    pub insert: Vec<Cue>,
+}

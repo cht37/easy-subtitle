@@ -1,0 +1,213 @@
+use crate::domain::{AudioTrack, Media};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::time::Duration;
+use tokio::process::Command;
+
+#[derive(Clone)]
+pub struct Tools {
+    dir: PathBuf,
+}
+
+impl Tools {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn command(&self, name: &str) -> Command {
+        let mut cmd = Command::new(
+            self.dir
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+        );
+        cmd.stdin(Stdio::null()).kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd
+    }
+
+    pub(crate) fn translator(&self) -> Command {
+        let mut child = self.command("translation/ez-translate-worker");
+        child
+            .current_dir(self.dir.join("translation"))
+            .env_remove("GGML_BACKEND_PATH");
+        child
+    }
+
+    pub fn ffmpeg(&self) -> Command {
+        let mut cmd = self.command("ffmpeg");
+        cmd.args([
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file,pipe",
+        ]);
+        cmd
+    }
+
+    /// Read from the common media time origin. first_pts pads a delayed audio
+    /// stream and async compensates for timestamp gaps. Never seek each chunk.
+    pub fn decode(&self, media: &Media, track: u32) -> Result<Command> {
+        media.check_track(track)?;
+        let mut cmd = self.ffmpeg();
+        cmd.args(["-copyts", "-start_at_zero", "-i"])
+            .arg(media.path()?)
+            .args([
+                "-map",
+                &format!("0:{track}"),
+                "-vn",
+                "-sn",
+                "-dn",
+                "-af",
+                "aresample=16000:async=1:first_pts=0",
+                "-t",
+                &seconds(media.duration_ms),
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ]);
+        Ok(cmd)
+    }
+
+    pub async fn probe(&self, path: &Path) -> Result<Media> {
+        ensure!(path.is_file(), "找不到影片，请重新选择素材");
+        let mut cmd = self.command("ffprobe");
+        cmd.args(["-v","error","-protocol_whitelist","file,pipe","-of","json","-show_entries",
+            "format=duration:stream=index,codec_type,codec_name,width,height,duration,channels:stream_tags=language,title:stream_disposition=default,attached_pic","-i"])
+            .arg(path);
+        let output = tokio::time::timeout(
+            Duration::from_secs(30),
+            run(&mut cmd, "不能读取媒体，请确认格式或更换文件"),
+        )
+        .await
+        .context("读取媒体超时，请检查文件是否可用")??;
+        let data: Value = serde_json::from_slice(&output.stdout).context("无法解析媒体信息")?;
+        let streams = data["streams"].as_array().context("没有可读取的媒体流")?;
+        let video = streams
+            .iter()
+            .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1);
+        let mut tracks = vec![];
+        for item in streams.iter().filter(|s| s["codec_type"] == "audio") {
+            let tag = |k: &str| {
+                item["tags"][k]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && *s != "und")
+                    .map(String::from)
+            };
+            tracks.push(AudioTrack {
+                index: item["index"].as_u64().context("音轨编号有误")? as u32,
+                codec: item["codec_name"].as_str().unwrap_or("未知").into(),
+                channels: item["channels"].as_u64().unwrap_or(0) as u32,
+                language: tag("language"),
+                title: tag("title"),
+                is_default: item["disposition"]["default"] == 1,
+            });
+        }
+        ensure!(
+            video.is_some() || !tracks.is_empty(),
+            "文件没有可读取的视频或音频"
+        );
+        let duration = |v: &Value| {
+            v["duration"]
+                .as_str()?
+                .parse::<f64>()
+                .ok()
+                .filter(|d| d.is_finite() && *d > 0.0)
+        };
+        let seconds = duration(&data["format"])
+            .or_else(|| streams.iter().filter_map(duration).reduce(f64::max))
+            .context("无法确定影片时长，请检查文件是否完整")?;
+        let duration_ms = (seconds * 1000.0).round() as u64;
+        ensure!(duration_ms > 0, "媒体时长无效");
+        let media = Media {
+            path: Some(path.to_owned()),
+            sample: None,
+            duration_ms,
+            video_codec: video
+                .and_then(|s| s["codec_name"].as_str())
+                .map(String::from),
+            width: video.and_then(|s| s["width"].as_u64()).unwrap_or(0) as u32,
+            height: video.and_then(|s| s["height"].as_u64()).unwrap_or(0) as u32,
+            tracks,
+        };
+        if let Some(v) = video {
+            let mut check = self.ffmpeg();
+            check.arg("-i").arg(path).args([
+                "-map",
+                &format!("0:{}", v["index"]),
+                "-frames:v",
+                "1",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ]);
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                run(&mut check, "无法解码影片画面，请检查视频编码或更换文件"),
+            )
+            .await
+            .context("解码首帧超时，请更换影片")??;
+        }
+        Ok(media)
+    }
+
+    pub async fn audition(&self, media: &Media, track: u32, at: u64, target: &Path) -> Result<()> {
+        media.check_track(track)?;
+        let mut cmd = self.ffmpeg();
+        cmd.args([
+            "-ss",
+            &seconds(at.min(media.duration_ms.saturating_sub(500))),
+            "-i",
+        ])
+        .arg(media.path()?)
+        .args([
+            "-map",
+            &format!("0:{track}"),
+            "-t",
+            "12",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_s16le",
+            "-y",
+        ])
+        .arg(target);
+        run(&mut cmd, "试听失败，请选择其他音轨").await?;
+        Ok(())
+    }
+}
+
+pub fn seconds(ms: u64) -> String {
+    format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
+pub async fn run(cmd: &mut Command, description: &str) -> Result<Output> {
+    let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+    let out = cmd
+        .output()
+        .await
+        .with_context(|| format!("无法启动 {program}，请检查本机运行组件"))?;
+    if !out.status.success() {
+        let reason = String::from_utf8_lossy(&out.stderr);
+        let last = reason.lines().rev().find(|s| !s.is_empty()).unwrap_or("");
+        if last.is_empty() {
+            bail!("{description} ({})", out.status)
+        }
+        return Err(anyhow!(
+            "{description} · {}",
+            last.chars().take(220).collect::<String>()
+        ));
+    }
+    Ok(out)
+}

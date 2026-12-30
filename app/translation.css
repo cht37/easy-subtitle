@@ -1,0 +1,168 @@
+.mt-panel > header {
+  padding-left: 18px;
+  height: 42px;
+}
+.mt-panel strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.mt-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding-inline: 18px;
+}
+.mt-scroll section {
+  padding: 14px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+.mt-scroll section:last-child {
+  border: 0;
+}
+.mt-heading,
+.mt-direction,
+.mt-actions,
+.mt-heading strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mt-heading {
+  justify-content: space-between;
+}
+.mt-heading b {
+  color: var(--lime);
+  font-size: 12.5px;
+}
+.mt-heading .mt-actions {
+  gap: 2px;
+}
+.mt-heading span,
+.mt-hint,
+.mt-direction,
+.mt-filename {
+  font-size: 12px;
+  font-weight: 455;
+  color: var(--quiet);
+}
+.mt-actions {
+  flex-wrap: wrap;
+}
+.mt-actions > .tool:not(.icon) {
+  padding-inline: 10px;
+  font-weight: 550;
+  font-size: 12.5px;
+  gap: 5px;
+}
+.mt-scroll .tool.outline {
+  background: #ffffff08;
+  border: 1px solid var(--border);
+}
+.mt-scroll .tool.outline:hover:not(:disabled) {
+  background: var(--hover);
+}
+.mt-panel progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: none;
+  background: transparent;
+  margin: 12px 0 13px;
+}
+.mt-panel progress::-webkit-progress-bar {
+  border-radius: 6px;
+  background: #ffffff0c;
+}
+.mt-panel progress::-webkit-progress-value {
+  border-radius: 6px;
+  background: var(--lime);
+}
+.mt-direction {
+  margin-bottom: 13px;
+}
+.mt-direction select {
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-weight: 520;
+  cursor: pointer;
+}
+.mt-hint {
+  margin: 10px 0 0;
+  line-height: 1.65;
+  color: var(--dim);
+}
+.mt-filename {
+  overflow-wrap: anywhere;
+  margin-top: 10px;
+}
+.mt-import .mt-hint {
+  margin-bottom: 16px;
+}
+.mt-scroll .translation-pair {
+  margin: 14px 0 18px;
+}
+.translation-pair span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.translation-pair p,
+.mt-task .translation-pair p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0 13px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
+  user-select: text;
+}
+.translation-pair p.translated,
+.mt-task .translation-pair p.translated {
+  font-weight: 590;
+  color: var(--ink);
+}
+.mt-pending .mt-heading {
+  margin-bottom: 12px;
+}
+.mt-pending button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  margin: 5px 0;
+  padding: 9px 11px;
+  border-radius: 6px;
+  text-align: left;
+  background: #ffffff06;
+  color: var(--text);
+}
+.mt-pending button:hover {
+  background: var(--hover);
+}
+.mt-pending button.current {
+  color: var(--lime);
+  background: #f2f8930a;
+}
+.mt-pending time {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.mt-pending button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mt-task .translation-pair {
+  margin-top: 16px;
+  max-height: 25vh;
+  overflow: auto;
+}
+@media (max-width: 1060px) {
+  .mt-scroll {
+    padding-inline: 14px;
+  }
+}

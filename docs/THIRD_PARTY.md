@@ -1,0 +1,37 @@
+# EZ Subtitle 桌面运行时
+
+运行时由 `tools/prepare-runtime.ps1` 从固定版本的官方发布包提取，使用 SHA-256 校验。语音识别和翻译模型分开管理，安装包不含模型。以下信息用于开发验证，正式对外发布前仍需复核对应源码、分发条件和安装包。
+
+- [FFmpeg 8.1.1](https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz) 和 ffprobe 使用 [Gyan Windows essentials](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.1) 的独立程序。保留发行包中的 `ffmpeg-LICENSE.txt`、`ffmpeg-README.txt` 和编译配置（运行 `ffmpeg -buildconf` 查看）。该构建启用 GPL。
+- [whisper.cpp b5907](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907) 使用 Windows x64 CPU 版的 CLI、VAD 和 ggml 库。MIT 许可全文见下。
+- 用户同意后下载 [Whisper small 多语种权重](https://huggingface.co/ggerganov/whisper.cpp) 和 [Silero VAD 6.2.0](https://huggingface.co/ggml-org/whisper-vad)，两者分别源于 [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE) 和 [Silero VAD](https://github.com/snakers4/silero-vad/blob/master/LICENSE)。许可文件为 `whisper-LICENSE.txt` 和 `silero-vad-LICENSE.txt`。模型地址、字节数和 SHA-256 固定在 [models.rs](../src-tauri/src/models.rs)。
+- 翻译进程使用 [llama.cpp b13368](https://github.com/ggml-org/llama.cpp/releases/tag/b13368) 的 Windows x64 CPU 库和同版本头文件。应用自行编译 `ez-translate-worker.exe`。库与许可保存在 `runtime/translation`，包括 `llama-LICENSE.txt` 和 `LLVM-OpenMP-LICENSE.txt`。不随包提供服务器、RPC 插件或网络工具。
+- 用户另行同意后，应用从腾讯的 [Hy-MT2-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/tree/6c541cd9ceb0f6ae60efb2c29fb597a498203db1) 下载 Q4_K_M 权重。模型卡标示为 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)。文件大小为 1,133,080,448 字节，SHA-256 为 `dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699`。模型文件独立存放，不随安装包或 ZIP 分发。
+- Windows 使用 WebView2 和 Visual C++ x64 运行库。构建工具从 Visual Studio Redist 目录复制可再发行的运行库文件。
+- Geist、Geist Mono、Noto Sans SC 和 Lucide 的许可文本随运行时保留。
+- 中文简繁转换使用 [opencc-js](https://github.com/nk2028/opencc-js) 与其内置字典。随包的 `THIRD-PARTY-NOTICES.txt` 收录库与字典声明。只在打开转换预览时加载所需的本机字典。
+- 打包时 [runtime-notices.mjs](../tools/runtime-notices.mjs) 会生成 `THIRD-PARTY-NOTICES.txt`，列出 JavaScript 和 Rust 包的版本、源码入口与许可证文本。包含部分传递依赖和构建期依赖。对未随 crate 附带仓库许可的包，补入 [alloc-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) 与 [webview2-rs](https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE) 仓库原文，`selectors` 复用同版本的 MPL-2.0 许可文本。
+
+## whisper.cpp
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

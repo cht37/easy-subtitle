@@ -4,20 +4,36 @@
 
 [首版产品需求](docs/PRD.md)　·　[需求评审稿 PDF](docs/EZ-Subtitle-PRD.pdf)　·　[技术选型](docs/TECH_STACK.md)　·　[系统与交互设计](docs/DESIGN.md)　·　[桌面设计稿 PDF](design/EZ-Subtitle-Design.pdf)
 
-当前仓库提供 Windows 桌面交互原型，采用 C#、WebView2 和原生 JavaScript。文稿、预览和时间线可以联动，外部影片的自动语音识别尚未接入。正式版计划采用 Rust、Tauri 2、React 和 TypeScript。
+## Windows 工作台 0.2.0
+
+[Rust 与 Tauri 2 宿主](src-tauri/)和 [React 工作台](app/)已接入本地语音识别和中日双向翻译。拖入一部没有字幕的影片，单音轨自动出稿，多音轨可试听和选择。双击改字，按 R 回听，拖动时间线边界调时，按 Ctrl+E 保存同名 UTF-8 SRT。模型准备好后可离线使用。
+
+- **直接运行**　打开 `release\EZ-Subtitle-0.2.0-Windows-x64\EZ Subtitle.exe`，或运行 `release\EZ-Subtitle-0.2.0-x64-setup.exe`。复制到其他电脑时需完整解压便携 ZIP。构建产物由 Git 忽略。
+- **首次准备**　请在 Windows 10 / 11 x64 上安装 WebView2。应用首次下载 Whisper small 和 Silero VAD 前会征求同意，合计约 466 MiB。识别和文稿保存在本机。样片使用预置双语文稿，可随时打开。
+- **日语和翻译**　原声语种支持自动检测或手动指定「日语」。出稿或导入字幕后，点「翻译」选日译中或中译日。首次使用机器翻译会单独征求同意，下载 [Hy-MT2-1.8B Q4_K_M](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) 约 1.06 GiB。可补译、重译单句或导入已有译文。支持仅原文、仅译文和双语两种排列顺序。
+- **校对中文**　按 Ctrl+K 搜索「简繁」，预览简体中文、台湾繁体或香港繁体转换。按 Ctrl+Z 可整批撤销。锁定的句子保持原样。
+- **从源码构建**　准备 Node.js、Rust MSVC、Visual Studio C++ 工具及 Windows SDK，执行 `npm ci` 和 `npm run desktop`。执行 `npm run release` 生成安装包、便携目录、ZIP 与 SHA-256 清单。
+
+[工作台使用、架构及验证记录](docs/STUDIO.md) · [运行组件来源与许可](docs/THIRD_PARTY.md)
+
+![新 Windows 桌面工作台](docs/ez-studio-windows.png)
+
+## 保留的交互原型
+
+原有 C#、WebView2 与原生 JavaScript 原型作为设计对照保留。以下入口与构建说明仅针对原型。
 
 克隆仓库后可在本地打开 [编辑器](index.html)、[14 页设计稿](design/index.html)和 [Logo 图册](design/brand/index.html)。在 GitHub 上可直接查看[画板目录](design/README.md)和[51 秒录屏](docs/ez-subtitle-tour.mp4)。
 
 ![剪辑台，画面下方提供播放、缩放、字幕、镜头和波形](docs/ez-subtitle-preview.png)
 
-## 如何体验
+### 原型体验
 
 - **Windows 桌面版**　如果已有构建产物，直接打开 `windows\EZ Subtitle.exe`。移动到其他电脑时请完整解压 `EZ-Subtitle-Windows-x64.zip`。目标为 Windows 10 / 11 x64、.NET Framework 4.8 和 Edge WebView2 Runtime。本地构建未签名。
 - **离线浏览版**　使用桌面 Chrome 或 Edge 打开 [index.html](index.html)，无需启动服务器。可复制单文件构建产物 `EZ-Subtitle-PC.html` 到其他电脑。
 - **样片**　第一次打开会停在《光影练习》第 3 句。按空格播放或双击字幕改字。点「导入素材 → 从头体验自动出稿」可从第 1 句重新体验，原稿会保留在项目列表中。
 - **本地素材**　一起拖入同名视频和 SRT、VTT、ASS 或 SSA，也可单独打开媒体或字幕。按 Ctrl+N 新建空稿或粘贴文稿。Ctrl+E 导出 SRT、WebVTT、ASS 或 TXT。
 
-**当前能力**　样片的转录、术语建议和机器翻译采用预置结果。外部音视频支持实际播放、手动制轴、字幕编辑、导入译文和导出文件。尚未接入识别或翻译模型，也不渲染带字幕视频。文字项目保存在本机，外部素材重启后需要重新关联。Windows 和浏览版各自保存工作记录。
+**原型能力**　样片的转录、术语建议和机器翻译采用预置结果。外部音视频支持实际播放、手动制轴、字幕编辑、导入译文和导出文件。尚未接入识别或翻译模型，也不渲染带字幕视频。文字项目保存在本机，外部素材重启后需要重新关联。Windows 和浏览版各自保存工作记录。
 
 ![打开文稿后，逐句缩略图位于画面左侧](docs/ez-subtitle-transcript.png)
 
@@ -27,7 +43,7 @@
 - [操作、快捷键和已知限制](docs/prototype.md) · [13 张参考图](docs/visual-references.html) · [设计取舍](docs/design-references.md)
 - [VideoCaptioner 与 auto-subtitle 的工作流分析](docs/workflow-analysis.md)
 
-## 本地构建
+## 原型本地构建
 
 `index.html`、`src/` 和 `assets/` 是可直接运行的前端源码，`desktop/` 是 Windows 的 WebView2 宿主。生成的安装目录、单文件网页和 zip 归档由 Git 忽略。主程序无需 npm 安装。
 
@@ -38,7 +54,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\build-wind
 
 Windows 脚本在本地 .NET Framework C# 编译器上构建，第一次会从 NuGet 获取固定版本的 Microsoft.Web.WebView2，并检查包的 SHA-256。使用 `-SkipBundle` 可以复用已有的单文件原型。
 
-## 测试与重建设计稿
+## 原型测试与重建设计稿
 
 下列脚本需要 Python 3、Playwright 和 Chrome。生成 PDF 还需 pypdf，安装 Poppler 后会额外渲染校样。录屏需要 FFmpeg。
 
@@ -52,4 +68,4 @@ python tools/record_tour.py
 python tools/package_design.py
 ```
 
-Windows 程序支持 `--verify` 自检，用独立临时工作区验证播放、文稿切换、文件输出和窗口状态，结果位于 `output/playwright/native.log`。工具默认不修改个人工作记录。
+C# 原型支持 `--verify` 自检，用独立临时工作区验证播放、文稿切换、文件输出和窗口状态，结果位于 `output/playwright/native.log`。工具默认不修改个人工作记录。

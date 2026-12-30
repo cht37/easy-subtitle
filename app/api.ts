@@ -1,0 +1,134 @@
+import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import type { Edit, ExportOptions, ModelStatus, Project, ProjectInfo, Sample } from "./domain"
+import type { TranslationProgress, TranslationRequest, TranslationReport } from "./translation"
+import colorVideo from "../assets/color.mp4"
+import iceVideo from "../assets/iceland.mp4"
+import colorPoster from "../assets/color.jpg"
+import icePoster from "../assets/poster.jpg"
+import colorFrames from "../assets/color-frames.webp"
+import iceFrames from "../assets/frames.webp"
+
+export const native = isTauri()
+export const samples = {
+  color: {
+    video: colorVideo,
+    poster: colorPoster,
+    frames: colorFrames,
+    title: "光影练习 · 风的形状",
+    cuts: [
+      [0, 0],
+      [3200, 1],
+      [6680, 2],
+      [13240, 3],
+      [16880, 4],
+      [20800, 0],
+      [27280, 1],
+      [31000, 2],
+      [34320, 4],
+    ],
+  },
+  iceland: {
+    video: iceVideo,
+    poster: icePoster,
+    frames: iceFrames,
+    title: "冰岛南岸",
+    cuts: [
+      [0, 0],
+      [3200, 1],
+      [6680, 2],
+      [13240, 3],
+      [20800, 2],
+      [27280, 4],
+    ],
+  },
+}
+export function sampleIndex(sample: Sample, at: number) {
+  let i = 0
+  for (const [time, index] of samples[sample].cuts) if (time <= at) i = index
+  return i
+}
+export function source(info: ProjectInfo) {
+  const { media } = info
+  if (media.sample) return samples[media.sample].video
+  if (media.path && native) return convertFileSrc(media.path)
+  return ""
+}
+export const windows = native ? getCurrentWindow() : null
+const browser = () => import("./browser")
+
+export const api = {
+  pick: () => invoke<string[]>("pick_files"),
+  importFiles: (paths: string[]) => invoke<Project>("import_files", { paths }),
+  models: (group: "speech" | "translation" = "speech") => invoke<ModelStatus>("model_status", { group }),
+  download: (progress: (p: [number, number]) => void, group: "speech" | "translation" = "speech") => {
+    const onProgress = new Channel<[number, number]>(progress)
+    return invoke<boolean>("prepare_models", { group, onProgress })
+  },
+  translate: (
+    project: Project,
+    jobId: string,
+    request: TranslationRequest,
+    progress: (p: TranslationProgress) => void,
+  ) => {
+    const onProgress = new Channel<TranslationProgress>(progress)
+    return invoke<TranslationReport>("translate", {
+      projectId: project.info.id,
+      revision: project.info.revision,
+      jobId,
+      onlyId: request.onlyId,
+      target: request.target === "ja" ? "ja" : "zh",
+      onProgress,
+    })
+  },
+  start: (
+    projectId: string,
+    jobId: string,
+    track: number,
+    language: string,
+    receive: (delta: Project) => void,
+  ) => {
+    const onBatch = new Channel<Project>(receive)
+    return invoke<Project>("transcribe", { projectId, jobId, track, language, onBatch })
+  },
+  stop: (id: string) => invoke<boolean>("cancel_task", { id }),
+  listen: async (projectId: string, track: number, atMs: number) =>
+    convertFileSrc(await invoke<string>("audition", { projectId, track, atMs })),
+  audio: async (projectId: string, track: number) =>
+    convertFileSrc(await invoke<string>("playback_audio", { projectId, track })),
+  thumbnail: async (projectId: string, atMs: number) =>
+    convertFileSrc(await invoke<string>("thumbnail", { projectId, atMs })),
+  waveform: async (projectId: string, track: number) =>
+    new Uint8Array(await invoke<ArrayBuffer>("waveform", { projectId, track })),
+  fork: (id: string) => invoke<Project>("fork_project", { id }),
+  list: async () => (native ? invoke<ProjectInfo[]>("list_projects") : (await browser()).list()),
+  load: async (id: string) => (native ? invoke<Project>("load_project", { id }) : (await browser()).load(id)),
+  remove: async (id: string) =>
+    native ? invoke<void>("remove_project", { id }) : (await browser()).remove(id),
+  sample: async (name: Sample) =>
+    native ? invoke<Project>("sample_project", { name }) : (await browser()).sample(name),
+  text: async (name: string, text: string) =>
+    native ? invoke<Project>("text_project", { name, text }) : (await browser()).create(name, text),
+  edit: async (project: Project, edit: Edit) =>
+    native
+      ? invoke<Project>("save_edit", { projectId: project.info.id, edit })
+      : (await browser()).edit(project, edit),
+  preview: async (project: Project, options: ExportOptions) =>
+    native
+      ? invoke<string>("preview_export", {
+          projectId: project.info.id,
+          revision: project.info.revision,
+          options,
+        })
+      : (await browser()).render(project, options),
+  save: async (project: Project, options: ExportOptions, name: string) =>
+    native
+      ? invoke<string | null>("save_export", {
+          projectId: project.info.id,
+          revision: project.info.revision,
+          options,
+          name,
+        })
+      : (await browser()).save(project, options, name),
+  reveal: () => invoke<void>("reveal_export"),
+}

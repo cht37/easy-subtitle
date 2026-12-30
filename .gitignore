@@ -22,11 +22,14 @@ Thumbs.db
 .vs/
 .idea/
 
-# Local development and build outputs for the planned React / Tauri app.
+# Local development and build outputs for React / Tauri.
+/release/
 node_modules/
 /dist/
 /src-tauri/target/
 /src-tauri/gen/schemas/
+/src-tauri/runtime/
+.playwright-cli/
 .env
 .env.*
 !.env.example

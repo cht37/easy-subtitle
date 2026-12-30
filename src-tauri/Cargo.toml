@@ -1,0 +1,46 @@
+[package]
+name = "ez-subtitle"
+version = "0.2.0"
+edition = "2021"
+description = "EZ Subtitle 本机字幕工作台"
+default-run = "ez-subtitle"
+
+[features]
+default = ["desktop"]
+cli = []
+desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd"]
+custom-protocol = ["desktop", "tauri/custom-protocol"]
+
+[[bin]]
+name = "ez-subtitle"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "ez-transcribe"
+path = "src/bin/transcribe.rs"
+required-features = ["cli"]
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true , features = [] }
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+rfd = { version = "0.18", optional = true }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tauri = { version = "2", optional = true, features = ["protocol-asset"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "fs", "io-util", "process", "rt-multi-thread", "sync", "time", "signal"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.sha2]
+opt-level = 3

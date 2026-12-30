@@ -8,12 +8,13 @@
 
 | 范围 | 正式版方案 | 当前仓库 |
 | --- | --- | --- |
-| 桌面端 | Rust + Tauri 2，Windows 使用 WebView2 | [C# / WinForms 宿主](../desktop/Program.cs)和 WebView2 |
-| 界面 | React + TypeScript + Vite | [HTML](../index.html)、[原生 JavaScript 和 CSS](../src/) |
-| 字幕编辑 | 文稿、画面、时间线共享同一份字幕，首要交付格式为 SRT | 已能导入、编辑、调时和导出字幕 |
-| 自动转写 | 首先验证 whisper.cpp 和多语言 Whisper small，保留替换引擎的能力 | 样片使用预置文稿。外部影片的真实识别尚未接入 |
+| 桌面端 | Rust + Tauri 2，Windows 使用 WebView2 | [Rust 宿主](../src-tauri/src/desktop/)、WebView2 和 NSIS，保留原 C# 原型 |
+| 界面 | React + TypeScript + Vite | [React 工作台](../app/)已接入 Tauri，原型仍可独立运行 |
+| 字幕编辑 | 文稿、画面、时间线共享同一份字幕，首要交付格式为 SRT | SQLite 保留原始片段和编辑稿，支持逐句回放、调时和原子写入 |
+| 自动转写 | 首先验证 whisper.cpp 和多语言 Whisper small，保留替换引擎的能力 | [本机转写引擎](../src-tauri/src/engine.rs)已接入音轨解码、Silero VAD 和 Whisper small，支持日语自动检测和手动指定，日文长句按假名与词组边界调整切分 |
+| 中日双向翻译 | 本机 CPU 推理，翻译模型独立准备 | [Rust 翻译任务](../src-tauri/src/translation.rs)通过匿名管道调用 [llama.cpp 工作进程](../tools/translation/worker.cpp)，复用现有字幕 ID、SQLite 编辑事务和撤销历史 |
 
-现有代码是可运行的交互原型，也是迁移时的行为对照。当前构建方式见[仓库说明](../README.md)。以下组件用于正式版设计，版本和性能以实际集成结果为准。
+原有 [C# 宿主](../desktop/Program.cs)与[静态页面](../index.html)作为交互对照保留。Windows 试用版的构建、验证与限制见[工作台说明](STUDIO.md)。下文保留初始选型依据。
 
 ## 组件选择
 
@@ -25,7 +26,7 @@
 | 视觉与控件 | Tailwind CSS、Radix UI、Lucide React | 用 CSS 变量统一设计稿中的颜色和尺寸。复用菜单、对话框的键盘行为，字幕轨和调时手柄单独实现。 |
 | 后台任务 | Tokio、Serde、Tauri 命令与通道 | 命令发起一次操作，[通道](https://v2.tauri.app/develop/calling-rust/)持续返回进度和分段结果。视频帧、原始音频和模型权重留在本机处理端。 |
 | 媒体读取 | [ffprobe](https://ffmpeg.org/ffprobe.html)、[FFmpeg](https://ffmpeg.org/ffmpeg.html#Stream-selection) | 探测媒体和音轨，显式选择音轨，按需解码为 16 kHz 单声道 PCM。首轮验证 MP4、H.264、AAC。播放支持和音频解码能力分别检查。 |
-| 语音与静音 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp)、Silero VAD | 首轮验证 CPU 推理和引擎内置的语音活动检测路径。原声按原语种转写。单独引入 ONNX Runtime 的必要性由测试决定。 |
+| 语音与静音 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp)、Silero VAD | CPU 推理使用独立人声检测进程，按原片时钟回填时间。原声按原语种转写。单独引入 ONNX Runtime 的必要性由测试决定。 |
 | 字幕生成 | Rust 时间轴与断句模块 | 保留原片时间，综合停顿、标点、词组和显示长度断句。导出前检查时间合法性，使用编辑后的稿件。 |
 | 本地数据 | SQLite、rusqlite | 保存项目、任务、原始转写片段和编辑稿。一次提交一批稳定结果，失败重试保留已确认的修改。 |
 
@@ -53,4 +54,4 @@ C# 宿主已能完成窗口管理、保存对话框和 WebView2 通信，直接�
 2. **接入桌面工作台。** 用 React 复现关键画板，在 Tauri 中接入选轨、进度、取消、校对和保存。对照[原型测试](../tests/prototype_smoke.py)逐项检查行为。
 3. **验证交付。** 在无开发环境的 Windows 电脑上检查安装、首次模型准备、断网运行、长片资源占用及异常恢复。发布前核对随包二进制、模型、字体和图标的来源及许可。
 
-翻译、字幕压制、批处理与云端识别不作为首版自动出字幕的前置条件。
+0.2.0 新增的翻译入口在识别结束或导入字幕后使用。它与语音识别分别征得模型下载同意。两种模型都固定版本、字节数和 SHA-256。翻译组件没有网络端口，运行库与 whisper.cpp 分目录放置。不使用翻译功能也能直接导出原文。当前没有字幕压制、多影片批处理或云端识别。

@@ -1,0 +1,523 @@
+import { create } from "zustand"
+import { api, native } from "./api"
+import {
+  applyEdit,
+  atTime,
+  isActive,
+  joinText,
+  linesFor,
+  newCue,
+  splitText,
+  type Change,
+  type CaptionMode,
+  type Cue,
+  type ModelStatus,
+  type Project,
+  type ProjectInfo,
+  type Sample,
+} from "./domain"
+import { player } from "./player"
+import type { TranslationRequest, Target } from "./translation"
+
+export type DialogName =
+  | "import"
+  | "export"
+  | "edit"
+  | "new"
+  | "search"
+  | "prepare"
+  | "track"
+  | "delete"
+  | "shortcuts"
+  | "projects"
+  | "offset"
+  | "script"
+  | "style"
+  | "models"
+  | "translate"
+export type Filter = "all" | "locked" | "edited" | "issues"
+export type Job = { id: string; projectId: string; stopping: boolean }
+type Studio = {
+  project: Project | null
+  recent: ProjectInfo[]
+  selectedId: string | null
+  draft: Cue | null
+  editing: Cue | null
+  modal: DialogName | null
+  filter: Filter
+  query: string
+  find: boolean
+  history: Change[]
+  future: Change[]
+  sidebar: boolean
+  precision: boolean
+  timeline: boolean
+  expanded: boolean
+  grid: boolean
+  captions: boolean
+  snap: boolean
+  subtitleSize: number
+  subtitleBottom: number
+  captionMode: CaptionMode
+  translationPanel: boolean
+  translationTarget: Target | null
+  translationRequest: TranslationRequest | null
+  translationBusy: boolean
+  job: Job | null
+  language: string
+  track: number | null
+  loading: string
+  saving: boolean
+  alert: string
+  toast: string
+  path: string
+  models: ModelStatus | null
+  downloading: [number, number] | null
+}
+
+export const useStudio = create<Studio>(() => ({
+  project: null,
+  recent: [],
+  selectedId: null,
+  draft: null,
+  editing: null,
+  modal: null,
+  filter: "all",
+  query: "",
+  find: false,
+  history: [],
+  future: [],
+  sidebar: true,
+  precision: false,
+  timeline: true,
+  expanded: false,
+  grid: false,
+  captions: true,
+  snap: true,
+  subtitleSize: 100,
+  subtitleBottom: 7,
+  captionMode: "both",
+  translationPanel: false,
+  translationTarget: null,
+  translationRequest: null,
+  translationBusy: false,
+  job: null,
+  language: "auto",
+  track: null,
+  loading: "",
+  saving: false,
+  alert: "",
+  toast: "",
+  path: "",
+  models: null,
+  downloading: null,
+}))
+export const get = useStudio.getState
+export const set = useStudio.setState
+export function selected(state: Studio = get()) {
+  return state.project?.cues.find((c) => c.id === state.selectedId)
+}
+
+let messageTimer: number
+export function notify(message: string, path = "") {
+  window.clearTimeout(messageTimer)
+  set({ toast: message, path })
+  if (!path) messageTimer = window.setTimeout(() => set({ toast: "" }), 3500)
+}
+export function fail(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error)
+  set({ alert: text })
+}
+export function dialog(modal: DialogName | null) {
+  if (get().downloading || get().translationBusy) return
+  if (
+    (modal === "export" || modal === "script") &&
+    (!get().project?.cues.length || get().job || get().saving)
+  )
+    return
+  if (modal) player.pause()
+  set({ modal, alert: "", editing: modal === "edit" ? get().editing : null })
+}
+export function showTranslation(open = true) {
+  const { project, job } = get()
+  if (!project || (open && (job || !project.cues.length))) {
+    notify("请在出稿完成后翻译")
+    return
+  }
+  player.pause()
+  set({
+    translationPanel: open,
+    sidebar: true,
+    expanded: false,
+    precision: false,
+    find: false,
+    query: "",
+    filter: "all",
+  })
+}
+export function selectCue(cue: Cue, listen = false) {
+  player.pause()
+  set({ selectedId: cue.id })
+  player.seek(cue.startMs, false)
+  if (listen) player.listen(cue)
+}
+function canSwitch() {
+  if (
+    get().saving ||
+    get().job ||
+    get().downloading ||
+    get().loading ||
+    get().translationBusy ||
+    get().modal === "translate"
+  ) {
+    notify("请先等待当前操作完成，或取消任务")
+    return false
+  }
+  return true
+}
+
+export async function refresh() {
+  try {
+    set({ recent: await api.list() })
+  } catch (e) {
+    fail(e)
+  }
+}
+export async function models() {
+  if (!native) return
+  const status = await api.models()
+  set({ models: status })
+  return status
+}
+
+function enter(project: Project) {
+  const { info, cues } = project
+  const ms = info.media.sample === "color" && atTime(cues, 8120) ? 8120 : (cues[0]?.startMs ?? 0)
+  player.reset(info.media.durationMs, cues, ms, (id) => {
+    if (!get().draft) set({ selectedId: id })
+  })
+  set({
+    project,
+    selectedId: atTime(cues, ms)?.id ?? null,
+    modal: null,
+    draft: null,
+    editing: null,
+    filter: "all",
+    query: "",
+    find: false,
+    history: [],
+    future: [],
+    sidebar: true,
+    precision: false,
+    timeline: true,
+    expanded: false,
+    grid: false,
+    captions: true,
+    captionMode: info.media.sample || cues.some((c) => c.translation) ? "both" : "source",
+    translationPanel: false,
+    translationTarget: null,
+    translationRequest: null,
+    alert: "",
+    path: "",
+    toast: "",
+    track: info.track,
+    language: info.language,
+  })
+  void refresh()
+}
+export function home() {
+  if (!canSwitch()) return
+  player.reset(0, [], 0, () => {})
+  set({ project: null, selectedId: null, alert: "", toast: "", modal: null, draft: null })
+  void refresh()
+}
+
+export async function openProject(promise: () => Promise<Project>, loading = "正在打开项目") {
+  if (!canSwitch()) return
+  player.pause()
+  set({ loading, alert: "" })
+  try {
+    const project = await promise()
+    enter(project)
+    return project
+  } catch (e) {
+    fail(e)
+  } finally {
+    set({ loading: "" })
+  }
+}
+export const openSample = (film: Sample) => openProject(() => api.sample(film))
+export const reopen = (id: string) => openProject(() => api.load(id))
+
+export async function importNative(paths?: string[]) {
+  if (!native || !canSwitch()) return
+  try {
+    const files = paths ?? (await api.pick())
+    if (!files.length) return
+    const language = get().language
+    const project = await openProject(() => api.importFiles(files), "正在检查影片和音轨")
+    if (project?.info.stage !== "waiting") return
+    set({ language })
+    if (project.info.media.tracks.length > 1) dialog("track")
+    else await prepare()
+  } catch (e) {
+    fail(e)
+  }
+}
+export async function importWeb(file?: File) {
+  if (!file) return
+  if (!/\.(srt|vtt|txt)$/i.test(file.name)) {
+    fail("自动转写需要 Windows 桌面版。网页预览可打开 SRT、VTT 或 TXT 文稿。")
+    return
+  }
+  await openProject(async () => {
+    const text = await file.text()
+    if (!text.trim() || (!/\.txt$/i.test(file.name) && !text.includes("-->")))
+      throw Error("没有找到带有效时间码的字幕")
+    return api.text(file.name.replace(/\.[^.]+$/, ""), text)
+  })
+}
+
+export async function prepare() {
+  const { project, track, language } = get()
+  if (!project || track === null || !native || !canSwitch()) return
+  set({ loading: "正在检查本机模型", alert: "" })
+  try {
+    const status = await models()
+    set({ loading: "" })
+    if (status?.missingBytes) {
+      dialog("prepare")
+      return
+    }
+    let current = project
+    if (project.info.jobId || project.cues.length) {
+      const next = await openProject(() => api.fork(project.info.id))
+      if (!next) return
+      current = next
+    }
+    const id = crypto.randomUUID(),
+      projectId = current.info.id
+    set({ modal: null, job: { id, projectId, stopping: false }, language, track, alert: "" })
+    try {
+      const done = await api.start(projectId, id, track, language, (delta) => {
+        const { project, job } = get()
+        if (
+          !project ||
+          project.info.id !== projectId ||
+          job?.id !== id ||
+          job.stopping ||
+          delta.info.jobId !== id
+        )
+          return
+        const cues = delta.cues.length
+          ? [...project.cues, ...delta.cues].sort((a, b) => a.startMs - b.startMs)
+          : project.cues
+        const info = { ...delta.info, revision: Math.max(delta.info.revision, project.info.revision) }
+        set({
+          project: { info, cues },
+          selectedId: get().selectedId ?? atTime(cues, player.now())?.id ?? cues[0]?.id ?? null,
+        })
+        player.setCues(cues)
+      })
+      if (get().job?.id !== id) return
+      const latest = get().project
+      const result = latest && latest.info.revision > done.info.revision ? await api.load(projectId) : done
+      set({ project: result, selectedId: get().selectedId ?? result.cues[0]?.id ?? null })
+      player.setCues(result.cues)
+      if (done.info.stage === "complete") notify("出稿完成 · " + result.cues.length + " 句")
+    } catch (e) {
+      const latest = await api.load(projectId)
+      set({ project: latest })
+      player.setCues(latest.cues)
+      fail(e)
+    } finally {
+      set({ job: null })
+      void refresh()
+    }
+  } catch (e) {
+    fail(e)
+  } finally {
+    set({ loading: "" })
+  }
+}
+
+export async function download() {
+  if (get().downloading) return
+  const resume = get().modal === "prepare"
+  set({ downloading: [0, get().models?.missingBytes ?? 0], alert: "" })
+  try {
+    const ok = await api.download((progress) => set({ downloading: progress }))
+    if (ok) {
+      await models()
+      set({ downloading: null, modal: null })
+      if (resume) await prepare()
+      else notify("模型已就绪，可以离线转写")
+    }
+  } catch (e) {
+    fail(e)
+  } finally {
+    set({ downloading: null })
+  }
+}
+
+export async function cancel() {
+  const { job, downloading } = get()
+  if (!job && !downloading) return
+  if (job) set({ job: { ...job, stopping: true } })
+  try {
+    await api.stop(job?.id ?? "models")
+  } catch (e) {
+    set({ job })
+    fail(e)
+  }
+}
+
+export async function commit(change: Change, mode: "new" | "undo" | "redo" = "new") {
+  const { project, saving, history, future } = get()
+  if (!project || saving) return false
+  const edit = {
+    revision: project.info.revision,
+    removeIds: change.before.map((c) => c.id),
+    insert: change.after,
+  }
+  set({ saving: true, alert: "" })
+  try {
+    applyEdit(project, edit)
+    const saved = await api.edit(project, edit)
+    const live = get().project
+    // The job can deliver a newer stable batch while SQLite acknowledges this edit.
+    const next =
+      live &&
+      (live.info.processedMs > saved.info.processedMs ||
+        (isActive(saved.info.stage) && !isActive(live.info.stage)))
+        ? await api.load(project.info.id)
+        : saved
+    const index = project.cues.findIndex((c) => c.id === get().selectedId)
+    const focus =
+      (get().translationPanel ? next.cues.find((c) => c.id === get().selectedId) : undefined) ??
+      change.after.find((c) => c.id === get().selectedId) ??
+      change.after[0] ??
+      next.cues[Math.min(index, next.cues.length - 1)]
+    const original = mode === "undo" ? { before: change.after, after: change.before } : change
+    const hadTranslations = project.cues.some((c) => c.translation)
+    const hasTranslations = next.cues.some((c) => c.translation)
+    set({
+      project: next,
+      ...(hadTranslations !== hasTranslations
+        ? { captionMode: hasTranslations ? ("both" as const) : ("source" as const) }
+        : {}),
+      selectedId: focus?.id ?? null,
+      draft: null,
+      history: mode === "undo" ? history.slice(0, -1) : [...history, original].slice(-100),
+      future: mode === "undo" ? [...future, original] : mode === "redo" ? future.slice(0, -1) : [],
+    })
+    player.setCues(next.cues)
+    if (focus && !get().job && !(player.now() >= focus.startMs && player.now() < focus.endMs))
+      player.seek(focus.startMs, false)
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally {
+    set({ saving: false })
+  }
+}
+export function undo() {
+  const change = get().history.at(-1)
+  if (change) void commit({ before: change.after, after: change.before }, "undo")
+}
+export function redo() {
+  const change = get().future.at(-1)
+  if (change) void commit(change, "redo")
+}
+export function toggleLock(cue = selected()) {
+  if (cue) void commit({ before: [cue], after: [{ ...cue, locked: !cue.locked }] })
+}
+
+export function editCue(cue = selected()) {
+  if (!cue || cue.locked) return
+  set({ editing: cue, selectedId: cue.id })
+  dialog("edit")
+}
+export function addCue() {
+  const { project } = get()
+  if (!project) return
+  let start = player.now()
+  for (const c of project.cues) {
+    if (c.endMs <= start) continue
+    if (c.startMs - start >= 80) break
+    start = c.endMs
+  }
+  const end = Math.min(
+    project.info.media.durationMs,
+    start + 2500,
+    project.cues.find((c) => c.startMs > start)?.startMs ?? Infinity,
+  )
+  if (end - start < 80) {
+    notify("这里没有足够的空隙，请移动播放头")
+    return
+  }
+  set({ editing: newCue(start, end) })
+  dialog("edit")
+}
+export function split() {
+  const cue = selected(),
+    at = player.now()
+  if (!cue || cue.locked) return
+  if (at - cue.startMs < 80 || cue.endMs - at < 80) {
+    notify("请将播放头移到要拆分的句子中间")
+    return
+  }
+  try {
+    const f = (at - cue.startMs) / (cue.endMs - cue.startMs)
+    const [left, right] = splitText(cue.text, f)
+    const [a, b] = splitText(cue.translation, f)
+    void commit({
+      before: [cue],
+      after: [
+        { ...cue, text: left, translation: a, endMs: at },
+        { ...cue, id: crypto.randomUUID(), text: right, translation: b, startMs: at },
+      ],
+    })
+  } catch (e) {
+    fail(e)
+  }
+}
+export function merge() {
+  const { project, selectedId } = get()
+  if (!project) return
+  const index = project.cues.findIndex((c) => c.id === selectedId)
+  const [a, b] = project.cues.slice(index, index + 2)
+  if (!a || !b || a.locked || b.locked) {
+    notify("需要相邻的两句未锁定字幕")
+    return
+  }
+  void commit({
+    before: [a, b],
+    after: [
+      {
+        ...a,
+        endMs: b.endMs,
+        text: joinText(a.text, b.text),
+        translation: joinText(a.translation, b.translation),
+        sourceIds: [...new Set([...a.sourceIds, ...b.sourceIds])],
+      },
+    ],
+  })
+}
+export async function copyAll() {
+  const { project, captionMode } = get()
+  if (!project?.cues.length) return
+  if (captionMode === "translation" && project.cues.some((c) => !c.translation)) {
+    fail("还有未翻译的字幕，请先补译或切换为双语再复制。")
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(
+      project.cues.map((c) => linesFor(c, captionMode).join("\n")).join("\n"),
+    )
+    notify("已复制全文")
+  } catch {
+    fail("无法访问剪贴板，可导出 TXT 文稿。")
+  }
+}
