@@ -78,6 +78,8 @@ npm.cmd run desktop
 
 [桌面构建工作流](.github/workflows/desktop.yml)在每次推送时分别在 Windows 和 macOS 上运行，也可以在 Actions 中点 **Run workflow** 选择分支手动构建。同一分支连续推送时会取消尚未完成的旧构建。两端独立运行测试、打包和验包，通过后上传各自的文件。构建不包含模型权重，也不会自动创建 GitHub Release。
 
+如果只有 **Artifacts** 任务失败，解决上传问题后可选 **Re-run failed jobs**。工作流会从本次运行的缓存恢复已验过的文件，重新校验 SHA-256 后再上传。缓存已过期或被移除时，请用 **Re-run all jobs** 重新构建。
+
 **开发 Mac 桌面版**需要 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。在仓库根目录运行以下命令，首次启动会从校验过的源码构建运行组件。
 
 ```sh
