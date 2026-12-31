@@ -1,4 +1,4 @@
-//! Local subtitle pipeline shared by the desktop app and acceptance CLI.
+//! Local subtitle pipeline shared by the desktop app, agent CLI and acceptance tests.
 
 pub mod alignment;
 mod dialogue;

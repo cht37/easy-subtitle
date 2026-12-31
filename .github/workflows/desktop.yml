@@ -55,6 +55,10 @@ jobs:
         run: npm ci
       - name: Test frontend
         run: npm test
+      - name: Test installer PATH handling in isolated registry keys
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\tests\installer_path.ps1
 
       # The macOS helpers build from source. prepare-runtime.sh also validates
       # their fingerprints and SHA-256 hashes on a cache hit.
@@ -125,7 +129,7 @@ jobs:
         shell: bash
         working-directory: release
         run: &check-windows |
-          unzip -q EZ-Subtitle-*-Windows-x64.zip '*/EZ Subtitle.exe'
+          unzip -q EZ-Subtitle-*-Windows-x64.zip '*/EZ Subtitle.exe' '*/ez-subtitle-cli.exe'
           tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict
       - name: Verify the Mac disk image
         if: matrix.platform == 'macOS arm64'

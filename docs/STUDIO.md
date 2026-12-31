@@ -124,7 +124,13 @@ Get-Content .\release\SHA256SUMS.txt
 
 [打包脚本](../tools/package-studio.ps1) 将 NSIS 安装包、便携目录、ZIP 和 SHA-256 清单放在 `release\`，并逐项复读压缩包核对散列。只需安装包时使用 `npm.cmd run package`。若在其他电脑分发，请先核对[第三方组件](THIRD_PARTY.md)与安装环境。
 
+### 命令行与 Agent
+
+新脚本可使用随桌面版分发的 [`ez-subtitle-cli`](CLI.md)。运行 `ez-subtitle-cli schema` 获取参数和可选值，`doctor` 检查运行组件与模型，`projects` 和 `export` 只读访问桌面项目。转写、翻译和格式转换可通过 JSON 管道串联。
+
 ### 独立运行转写引擎
+
+以下 `ez-transcribe` 是识别评测与回归脚本使用的兼容入口，保留原有参数和日志格式。
 
 ```powershell
 npm.cmd run runtime

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ CONFIG = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text("utf8"))
 RELEASE = ROOT / "release"
 NAME = f"EZ-Subtitle-{CONFIG['version']}"
 EXE = CONFIG["productName"] + ".exe"
+CLI = "ez-subtitle-cli.exe"
 INSTALLER = RELEASE / (NAME + "-x64-setup.exe")
 PORTABLE = RELEASE / (NAME + "-Windows-x64")
 ARCHIVE = RELEASE / (PORTABLE.name + ".zip")
@@ -31,7 +33,7 @@ def digest(path):
 
 def verify_manifest():
     lines = (RELEASE / "SHA256SUMS.txt").read_text("ascii").splitlines()
-    expected = {p.relative_to(RELEASE).as_posix() for p in (INSTALLER, ARCHIVE, PORTABLE / EXE)}
+    expected = {p.relative_to(RELEASE).as_posix() for p in (INSTALLER, ARCHIVE, PORTABLE / EXE, PORTABLE / CLI)}
     assert len(lines) == len(expected)
     for line in lines:
         checksum, name = line.split("  ", 1)
@@ -57,6 +59,7 @@ def unpack_archive(work):
     assert not any("server" in name or "rpc" in name for name in sources)
     entries = {f"runtime/{name}": path for name, path in sources.items()}
     entries[EXE] = PORTABLE / EXE
+    entries[CLI] = PORTABLE / CLI
     entries["README.txt"] = ROOT / "docs" / "WINDOWS.txt"
     with zipfile.ZipFile(ARCHIVE) as archive:
         assert sorted(archive.namelist()) == sorted(f"{PORTABLE.name}/{name}" for name in entries)
@@ -67,10 +70,39 @@ def unpack_archive(work):
     return work / PORTABLE.name / EXE
 
 
+def verify_cli(folder, work):
+    env = os.environ.copy()
+    for key in ("EZ_RUNTIME_DIR", "EZ_MODEL_DIR", "EZ_TEMP_DIR"):
+        env.pop(key, None)
+    env["EZ_SUBTITLE_DATA_DIR"] = str(work / "cli data")
+    home = work / f"Agent home {folder.name}"
+    env["CODEX_HOME"] = str(home)
+    installed = subprocess.run(
+        [folder / CLI, "install-skill"],
+        cwd=work, env=env, capture_output=True, check=True, timeout=30,
+    )
+    skill = home / "skills" / "ez-subtitle"
+    reply = json.loads(installed.stdout)
+    assert reply["ok"] and reply["data"]["changed"] and not installed.stderr
+    assert Path(reply["data"]["directory"]).samefile(skill)
+    for name in ("SKILL.md", "agents/openai.yaml"):
+        assert digest(skill / name) == digest(ROOT / "skills" / "ez-subtitle" / name)
+    program = Path((skill / "cli-path.txt").read_text("utf8").strip())
+    assert program.is_absolute() and program.samefile(folder / CLI)
+    probe = subprocess.run(
+        [program, "probe", ROOT / "assets" / "color.mp4"],
+        cwd=work, env=env, capture_output=True, check=True, timeout=60,
+    )
+    result = json.loads(probe.stdout)
+    assert result["ok"] and result["data"]["tracks"] and not probe.stderr
+    print("PASS bundled Skill, CLI binding and local probe", flush=True)
+
+
 def verify_installer(extractor, work, exe):
     folder = work / "installer"
     subprocess.run(
-        [extractor, "x", INSTALLER, f"-o{folder}", "ez-subtitle.exe", r"runtime\*"],
+        [extractor, "x", INSTALLER, f"-o{folder}", "ez-subtitle.exe", CLI,
+         r"runtime\*", r"$PLUGINSDIR\cli-path.ps1"],
         check=True,
         stdout=subprocess.PIPE,
         timeout=120,
@@ -96,6 +128,9 @@ def verify_installer(extractor, work, exe):
     tag = b"__TAURI_BUNDLE_TYPE_VAR_"
     assert binary.count(tag + b"UNK") == 1
     assert (folder / "ez-subtitle.exe").read_bytes() == binary.replace(tag + b"UNK", tag + b"NSS")
+    assert digest(folder / CLI) == digest(exe.parent / CLI)
+    assert digest(folder / "$PLUGINSDIR" / "cli-path.ps1") == digest(ROOT / "src-tauri" / "nsis" / "cli-path.ps1")
+    verify_cli(folder, work)
     print(f"PASS NSIS program, {len(tested)} runtime files and version marker", flush=True)
 
 
@@ -113,6 +148,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ez-打包测试 路径-", dir=output) as tmp:
         work = Path(tmp)
         exe = unpack_archive(work)
+        verify_cli(exe.parent, work)
         verify_worker(exe.parent / "runtime" / "translation" / "ez-translate-worker.exe")
         if args.seven_zip:
             verify_installer(args.seven_zip.resolve(strict=True), work, exe)

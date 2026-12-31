@@ -24,6 +24,7 @@ Thumbs.db
 
 # Local development and build outputs for React / Tauri.
 /release/
+/skills/ez-subtitle/cli-path.txt
 node_modules/
 /dist/
 /src-tauri/target/

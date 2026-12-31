@@ -37,7 +37,7 @@ verify() {
   [[ "$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")" == "$version" ]]
   [[ -s "$contents/Resources/EZ-Subtitle.icns" ]]
   codesign --verify --strict --deep "$bundle"
-  for helper in MacOS/ez-subtitle "${helpers[@]/#/Resources/runtime/}"; do
+  for helper in MacOS/ez-subtitle MacOS/ez-subtitle-cli "${helpers[@]/#/Resources/runtime/}"; do
     file="$contents/$helper"
     [[ -x "$file" ]]
     lipo "$file" -verify_arch "$arch"
@@ -51,9 +51,17 @@ verify() {
   diff -u <(printf './%s\n' "${helpers[@]}" "${notices[@]}" | LC_ALL=C sort) \
     <(cd "$contents/Resources/runtime" && find . ! -type d | LC_ALL=C sort)
   for file in "${notices[@]}"; do [[ -s "$contents/Resources/runtime/$file" ]]; done
-  # A real probe also checks the executable bits and runtime on the mounted DMG.
-  "$contents/Resources/runtime/ffprobe" -v error -show_entries stream=codec_type \
-    -of csv=p=0 assets/color.mp4 | grep -x audio >/dev/null
+  # Exercise Skill installation and the bound CLI, including on the mounted DMG.
+  local agent skill
+  agent=$(mktemp -d "$work/agent.XXXXXX")
+  CODEX_HOME="$agent" "$contents/MacOS/ez-subtitle-cli" install-skill > /dev/null
+  skill="$agent/skills/ez-subtitle"
+  cmp skills/ez-subtitle/SKILL.md "$skill/SKILL.md"
+  cmp skills/ez-subtitle/agents/openai.yaml "$skill/agents/openai.yaml"
+  [[ "$(cat "$skill/cli-path.txt")" -ef "$contents/MacOS/ez-subtitle-cli" ]]
+  env -u EZ_RUNTIME_DIR -u EZ_MODEL_DIR -u EZ_TEMP_DIR EZ_SUBTITLE_DATA_DIR="$work/cli" \
+    "$(cat "$skill/cli-path.txt")" probe assets/color.mp4 |
+    node -e 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!r.ok || !r.data.tracks.length) process.exit(1)'
 }
 
 verify "$source_app"

@@ -59,7 +59,7 @@ const metadata = JSON.parse(
       host,
       "--locked",
       "--features",
-      "custom-protocol",
+      "custom-protocol,agent-cli",
     ],
     { cwd: root, maxBuffer: 24 * 1024 * 1024, encoding: "utf8", windowsHide: true },
   ),

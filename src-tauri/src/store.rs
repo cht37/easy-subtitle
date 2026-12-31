@@ -88,6 +88,16 @@ fn current(db: &Connection, project: &str, job: &str) -> Result<ProjectInfo> {
 }
 
 impl Store {
+    /// Read a consistent desktop snapshot without initialization, migrations
+    /// or the recovery pass that would mark a running job as interrupted.
+    pub fn snapshot(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("无法只读打开本机项目数据库")?;
+        // The transaction ends when this short-lived connection is dropped.
+        db.execute_batch("BEGIN DEFERRED")?;
+        Ok(Self(Mutex::new(db)))
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path).context("打不开本机项目数据库")?;
         db.execute_batch("PRAGMA foreign_keys=ON;

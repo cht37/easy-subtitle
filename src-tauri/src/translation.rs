@@ -11,7 +11,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(feature = "agent-cli", derive(clap::ValueEnum))]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Target {
     Ja,

@@ -26,12 +26,14 @@ try {
     $setup = Join-Path $out "EZ-Subtitle-$version-x64-setup.exe"
     $install = Join-Path $build "bundle\nsis\$($product)_$($version)_x64-setup.exe"
     $main = Join-Path $portable "$product.exe"
+    $cli = Join-Path $portable 'ez-subtitle-cli.exe'
 
     New-Item -ItemType Directory -Force -Path (Join-Path $portable 'runtime') | Out-Null
     Copy-Item -Force -LiteralPath $install -Destination $setup
     Copy-Item -Force -LiteralPath (Join-Path $build 'ez-subtitle.exe') -Destination $main
+    Copy-Item -Force -LiteralPath (Join-Path $build 'ez-subtitle-cli.exe') -Destination $cli
     Copy-Item -Force -LiteralPath 'docs\WINDOWS.txt' -Destination (Join-Path $portable 'README.txt')
-    $paths = @("$product.exe",'README.txt')
+    $paths = @("$product.exe",'ez-subtitle-cli.exe','README.txt')
     $runtime = Join-Path $repo 'src-tauri\runtime'
     $dirs = @($runtime)
     foreach ($subdir in 'translation','speech','speech\vulkan') {
@@ -78,7 +80,7 @@ try {
             } finally { $content.Dispose(); $hash.Dispose() }
         }
     } finally { $verify.Dispose() }
-    $sums = foreach ($path in $setup, $zip, $main) {
+    $sums = foreach ($path in $setup, $zip, $main, $cli) {
         $info = Get-Item -LiteralPath $path
         Write-Host ('{0}  {1:N2} MiB' -f $info.FullName, ($info.Length / 1MB))
         $digest = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
