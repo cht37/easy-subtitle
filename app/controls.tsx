@@ -59,10 +59,12 @@ export function Menu({
   trigger,
   items,
   align = "start",
+  restoreFocus = false,
 }: {
   trigger: ReactElement
   items: (MenuOption | null | false)[]
   align?: "end" | "center" | "start"
+  restoreFocus?: boolean
 }) {
   return (
     <Dropdown.Root modal={false}>
@@ -73,7 +75,7 @@ export function Menu({
           align={align}
           sideOffset={6}
           collisionPadding={8}
-          onCloseAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={restoreFocus ? undefined : (e) => e.preventDefault()}
         >
           {items.map((item, i) =>
             !item ? (

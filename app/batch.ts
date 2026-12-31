@@ -1,9 +1,30 @@
 import { create } from "zustand"
 import { api, native, samples, type BatchPaths } from "./api"
-import { languages, needsNewDraft, type ProjectInfo, type RecognitionMode, type Sample } from "./domain"
+import { localizeResults } from "./conversion"
+import {
+  captionModes,
+  languages,
+  needsNewDraft,
+  type CaptionMode,
+  type Project,
+  type ProjectInfo,
+  type RecognitionMode,
+  type Sample,
+} from "./domain"
+import { targets, translationChange, type Target } from "./translation"
 
 export type RowStatus =
-  "checking" | "ready" | "running" | "writing" | "done" | "existing" | "failed" | "silent" | "cancelled"
+  | "checking"
+  | "ready"
+  | "running"
+  | "queuedTranslation"
+  | "translating"
+  | "writing"
+  | "done"
+  | "existing"
+  | "failed"
+  | "silent"
+  | "cancelled"
 
 export type BatchRow = {
   id: string
@@ -17,6 +38,11 @@ export type BatchRow = {
   newDraft?: boolean
   processed?: number
   count?: number
+  translated?: number
+  missing?: number
+  lastTarget?: Target
+  translationError?: string
+  translation?: { target: Target; only: boolean; done: number; total: number }
   error?: string
   output?: string
   exportError?: string
@@ -30,6 +56,8 @@ type Batch = {
   rows: BatchRow[]
   language: string
   sidecars: boolean
+  target?: Target
+  content: CaptionMode
   phase: "idle" | "checking" | "running" | "pausing" | "stopping"
   job?: { id: string; row: string; cancelling: boolean }
   paused: boolean
@@ -41,23 +69,25 @@ type Batch = {
 const savedKey = "ez-subtitle.batch.v1"
 type Entry = Pick<
   BatchRow,
-  "path" | "projectId" | "track" | "language" | "newDraft" | "output" | "exportError"
+  "path" | "projectId" | "track" | "language" | "newDraft" | "output" | "exportError" | "lastTarget"
 > & {
   key?: string
   status: RowStatus
+  incomplete?: boolean
 }
 function restore() {
   if (!native) return
   try {
     const data = JSON.parse(localStorage.getItem(savedKey) ?? "null")
     if (Array.isArray(data?.entries) && data.entries.every((e: Entry) => typeof e?.path === "string")) {
-      return data as { language: string; sidecars: boolean; entries: Entry[] }
+      return data as Pick<Batch, "language" | "sidecars" | "target" | "content"> & { entries: Entry[] }
     }
   } catch {
     // Storage may be disabled in a private WebView.
   }
 }
 const saved = restore()
+const validTarget = (target?: Target) => (target && Object.hasOwn(targets, target) ? target : undefined)
 export const useBatch = create<Batch>(() => ({
   visible: false,
   rows:
@@ -65,11 +95,14 @@ export const useBatch = create<Batch>(() => ({
       id: crypto.randomUUID(),
       path: previous.path,
       projectId: previous.projectId,
+      lastTarget: validTarget(previous.lastTarget),
       status: "checking",
       previous,
     })) ?? [],
   language: saved && Object.hasOwn(languages, saved.language) ? saved.language : "auto",
   sidecars: saved?.sidecars === true,
+  target: validTarget(saved?.target),
+  content: saved && Object.hasOwn(captionModes, saved.content) ? saved.content : "source",
   phase: "idle",
   paused: false,
   exporting: false,
@@ -81,17 +114,34 @@ export const batchBusy = (s: Batch) => s.phase !== "idle" || s.exporting
 export const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
 export const retryable = (r: BatchRow) => ["failed", "cancelled", "silent"].includes(r.status)
 export const finished = (r: BatchRow) => r.status === "done" || r.status === "existing"
+export const processing = (r: BatchRow) => ["running", "translating", "writing"].includes(r.status)
+export const needsAttention = (r: BatchRow) =>
+  retryable(r) || (finished(r) && !!(r.translationError || r.exportError))
+export const canTranslate = (r: BatchRow) => finished(r) && !r.sample && !!r.projectId && !!r.missing
+
+function rowProgress(row: BatchRow) {
+  if (row.status === "writing") return 1
+  const { translation } = row
+  // Reserve the second half for translation so switching stages never takes
+  // a completed file back to 0%. A fill-only run has just one stage.
+  if (row.status === "translating" && translation) {
+    const fraction = translation.done / (translation.total || 1)
+    return translation.only ? fraction : (1 + fraction) / 2
+  }
+  const duration = row.info?.media.durationMs
+  const fraction = duration ? Math.min(1, (row.processed ?? 0) / duration) : 0
+  return translation ? fraction / 2 : fraction
+}
+
 export function summary(rows: BatchRow[]) {
-  const ready = rows.filter((r) => r.status === "ready").length
+  const ready = rows.filter((r) => r.status === "ready" || r.status === "queuedTranslation").length
   const checking = rows.filter((r) => r.status === "checking").length
   const completed = rows.filter(finished).length
-  const issues = rows.filter((r) => retryable(r) || r.exportError).length
-  const current = rows.find((r) => r.status === "running" || r.status === "writing")
+  const issues = rows.filter(needsAttention).length
+  const current = rows.find(processing)
   const duration = rows.reduce((sum, r) => sum + (r.info?.media.durationMs ?? 0), 0)
   const settled = rows.filter((r) => finished(r) || retryable(r)).length
-  const fraction = current?.info?.media.durationMs
-    ? Math.min(1, (current.processed ?? 0) / current.info.media.durationMs)
-    : 0
+  const fraction = current ? rowProgress(current) : 0
   // A corrupt input skipped at inspection shouldn't move the progress bar.
   const total = completed + ready + checking + (current ? 1 : 0)
   return {
@@ -108,7 +158,7 @@ export function summary(rows: BatchRow[]) {
 
 function persist() {
   if (!native) return
-  const { rows, language, sidecars } = batch()
+  const { rows, language, sidecars, target, content } = batch()
   try {
     if (!rows.length) {
       localStorage.removeItem(savedKey)
@@ -116,7 +166,20 @@ function persist() {
     }
     // No transcripts, thumbnails or raw media in the queue snapshot.
     const entries = rows.map(
-      ({ path, projectId, info, status, track, language, newDraft, output, exportError, previous }) =>
+      ({
+        path,
+        projectId,
+        info,
+        status,
+        track,
+        language,
+        newDraft,
+        output,
+        exportError,
+        lastTarget,
+        previous,
+        translationError,
+      }) =>
         previous ?? {
           path,
           projectId,
@@ -127,16 +190,21 @@ function persist() {
           newDraft,
           output,
           exportError,
+          lastTarget,
+          incomplete: !!translationError || status === "translating" || (status === "running" && !!target),
         },
     )
-    localStorage.setItem(savedKey, JSON.stringify({ language, sidecars, entries }))
+    localStorage.setItem(savedKey, JSON.stringify({ language, sidecars, target, content, entries }))
   } catch {
     setBatch({ notice: "无法保存队列，下次启动需重新添加文件。已出稿的项目不受影响。" })
   }
 }
 
-export function configure(values: Partial<Pick<Batch, "language" | "sidecars">>) {
+export function configure(values: Partial<Pick<Batch, "language" | "sidecars" | "target" | "content">>) {
   if (batchBusy(batch())) return
+  if ("target" in values && !!values.target !== !!batch().target) {
+    values = { content: values.target ? "both" : "source", ...values }
+  }
   setBatch(values)
   persist()
 }
@@ -151,13 +219,32 @@ export function editRow(id: string, changes: Pick<BatchRow, "language" | "track"
   if (rowById(id)?.status === "ready") patch(id, changes)
 }
 
+function cueCounts({ cues }: Project) {
+  let translated = 0
+  let missing = 0
+  for (const cue of cues) {
+    if (cue.translation.trim()) translated++
+    else if (!cue.locked) missing++
+  }
+  return { count: cues.length, translated, missing }
+}
+
+export function syncBatchProject(project: Project) {
+  const row = batch().rows.find((r) => r.projectId === project.info.id)
+  if (!row || processing(row) || row.status === "queuedTranslation") return
+  const counts = cueCounts(project)
+  if (row.count === counts.count && row.translated === counts.translated && row.missing === counts.missing)
+    return
+  patch(row.id, { ...counts, translationError: counts.missing ? row.translationError : undefined })
+}
+
 function release(rows: BatchRow[]) {
   if (!native) return
   const ids = rows.flatMap((r) => (r.info ? [r.info.id] : []))
   if (ids.length) void api.releaseBatch(ids).catch(() => {})
 }
 export function removeRows(remove: (r: BatchRow) => boolean) {
-  const removed = batch().rows.filter((r) => !["running", "writing"].includes(r.status) && remove(r))
+  const removed = batch().rows.filter((r) => !processing(r) && remove(r))
   if (!removed.length) return
   const ids = new Set(removed.map((r) => r.id))
   const rows = batch().rows.filter((r) => !ids.has(r.id))
@@ -188,7 +275,13 @@ async function inspect(id: string, retry = false) {
   if (!row) return
   const { previous } = row
   try {
-    const { info, existing: result, count } = await api.inspect(row.path, previous?.projectId, previous?.key)
+    const {
+      info,
+      existing: result,
+      count,
+      translated,
+      missing,
+    } = await api.inspect(row.path, previous?.projectId, previous?.key)
     if (!rowById(id)) {
       await api.releaseBatch([info.id])
       return
@@ -214,6 +307,7 @@ async function inspect(id: string, retry = false) {
       error: undefined,
       output: undefined,
       exportError: undefined,
+      lastTarget: undefined,
       processed: 0,
       count: undefined,
     }
@@ -222,6 +316,10 @@ async function inspect(id: string, retry = false) {
       Object.assign(changes, {
         status: completed ? "done" : "existing",
         count: count ?? undefined,
+        translated,
+        missing,
+        lastTarget: old?.projectId === result.id ? validTarget(old.lastTarget) : undefined,
+        translationError: completed && old.incomplete && missing ? "翻译未完成，可补译缺失字幕" : undefined,
         output: old?.projectId === result.id ? old.output : undefined,
         exportError: old?.projectId === result.id ? old.exportError : undefined,
       })
@@ -383,7 +481,7 @@ export async function exportRows(rows: BatchRow[], chooseFolder = true) {
   if (!ids.length) return
   setBatch({ exporting: true, notice: "" })
   try {
-    const results = await api.exportBatch(ids, chooseFolder)
+    const results = await api.exportBatch(ids, chooseFolder, batch().content)
     if (!results) return
     const byProject = new Map(results.map((r) => [r.id, r]))
     setBatch((s) => ({
@@ -397,7 +495,7 @@ export async function exportRows(rows: BatchRow[], chooseFolder = true) {
     if (chooseFolder) {
       const paths = results.flatMap((r) => (r.path ? [r.path] : []))
       const path = paths.at(-1)
-      if (!path) setBatch({ notice: "导出失败，请检查输出文件夹或更换保存位置。" })
+      if (!path) setBatch({ notice: "导出失败 · " + (results[0]?.error || "请检查输出文件夹或更换保存位置") })
       else return { path, count: paths.length, failed: results.length - paths.length }
     }
   } catch (e) {
@@ -423,13 +521,108 @@ export async function stopBatch(all: boolean) {
   }
 }
 
+const cancelling = () => batch().job?.cancelling || batch().phase === "stopping"
+
+async function saveResult(id: string) {
+  setBatch({ job: undefined })
+  if (batch().sidecars) {
+    patch(id, { status: "writing" })
+    await exportRows([rowById(id)!], false)
+  }
+  patch(id, { status: "done", translation: undefined })
+}
+
+// Translation is a separate task on an already saved project. An interruption
+// must never turn that project into a failed ASR attempt or trigger a re-fork.
+async function translateRow(row: BatchRow, target: Target, recognized?: Project) {
+  const { id } = row
+  const jobId = crypto.randomUUID()
+  const translation = { target, only: !recognized, done: 0, total: row.missing ?? 0 }
+  let started = false
+  setBatch({ job: { id: jobId, row: id, cancelling: false } })
+  patch(id, { status: "translating", translation, lastTarget: target, translationError: undefined })
+  try {
+    if (!row.info || !row.projectId) throw Error("找不到原稿")
+    const project = recognized ?? (await api.batchProject(row.info.id, row.projectId, true))
+    if (project.info.id !== row.projectId || project.info.stage !== "complete") throw Error("请重新检查稿件")
+    const counts = cueCounts(project)
+    patch(id, { ...counts, translation: { ...translation, total: counts.missing } }, false)
+    if (!counts.missing) {
+      patch(id, { status: "done", translation: undefined })
+      return
+    }
+    if (cancelling()) throw Error("翻译已停止")
+    started = true
+    const report = await api.translate(
+      project,
+      jobId,
+      { target },
+      ({ done, total }) => {
+        if (batch().job?.id !== jobId) return
+        if (cancelling()) {
+          void api.stop(jobId).catch(() => {})
+          return
+        }
+        // Keep text out of the queue and its localStorage snapshot.
+        patch(id, { translation: { ...translation, done, total } }, false)
+      },
+      true,
+    )
+    if (report.stopped && !cancelling()) setBatch({ phase: "stopping" })
+    setBatch({ job: undefined })
+    const localized = await localizeResults(report.translations, target)
+    const change = translationChange(project.cues, localized)
+    // Commit against the task's own revision, even when a different project
+    // is being proofread in the foreground. Save partial reports on stop too.
+    const saved = change.after.length
+      ? await api.edit(project, {
+          revision: project.info.revision,
+          removeIds: change.before.map((c) => c.id),
+          insert: change.after,
+        })
+      : project
+    const result = cueCounts(saved)
+    // A previous export does not contain the newly saved translations.
+    patch(id, change.after.length ? { ...result, output: undefined, exportError: undefined } : result, false)
+    if (report.stopped || report.error || result.missing) {
+      const reason = report.stopped ? "翻译已停止" : report.error || "部分字幕未译出"
+      patch(id, { status: "done", translation: undefined, translationError: reason })
+      return
+    }
+    await saveResult(id)
+  } catch (e) {
+    patch(id, {
+      status: "done",
+      translation: undefined,
+      translationError: cancelling() ? "翻译已停止" : "翻译失败 · " + errorText(e),
+    })
+  } finally {
+    setBatch({ job: undefined })
+    if (started) {
+      try {
+        if (await api.finishBatchTranslation(jobId)) setBatch({ phase: "stopping" })
+      } catch (e) {
+        // A failed acknowledgement cannot invalidate a completed transcript.
+        setBatch({ phase: "stopping", notice: "无法结束翻译任务 · " + errorText(e) })
+      }
+    }
+  }
+}
+
 async function processRow(row: BatchRow, mode: RecognitionMode) {
   const id = row.id
   const jobId = crypto.randomUUID()
   const language = row.language ?? batch().language
-  const cancelling = () => batch().job?.cancelling || batch().phase === "stopping"
+  const { target } = batch()
   setBatch({ job: { id: jobId, row: id, cancelling: false } })
-  patch(id, { status: "running", stage: "waiting", processed: 0, count: 0, error: undefined })
+  patch(id, {
+    status: "running",
+    stage: "waiting",
+    processed: 0,
+    count: 0,
+    error: undefined,
+    translation: target ? { target, only: false, done: 0, total: 0 } : undefined,
+  })
   try {
     if (row.sample) {
       // Browser preview only opens existing sample scripts. No simulated ASR.
@@ -441,7 +634,12 @@ async function processRow(row: BatchRow, mode: RecognitionMode) {
     let project = await api.batchProject(row.info.id, row.projectId)
     if (needsNewDraft(project)) {
       if (!row.newDraft && project.info.stage === "complete") {
-        patch(id, { status: "existing", projectId: project.info.id, count: project.cues.length })
+        patch(id, {
+          status: "existing",
+          projectId: project.info.id,
+          ...cueCounts(project),
+          translation: undefined,
+        })
         return
       }
       if (cancelling()) return
@@ -473,18 +671,12 @@ async function processRow(row: BatchRow, mode: RecognitionMode) {
     // A host-initiated cancellation (e.g. a closing window) must not start
     // another inference before the native process exits.
     if (status === "cancelled" && !cancelling()) setBatch({ phase: "stopping" })
-    const write = status === "done" && batch().sidecars
-    patch(id, {
-      status: write ? "writing" : status,
-      stage,
-      processed: processedMs,
-      count: done.cues.length,
-      error: error ?? undefined,
-    })
-    if (write) {
-      await exportRows([rowById(id)!], false)
-      patch(id, { status: "done" })
-    }
+    patch(id, { stage, processed: processedMs, ...cueCounts(done), error: error ?? undefined }, false)
+    if (status !== "done") patch(id, { status, translation: undefined })
+    else if (target && cancelling())
+      patch(id, { status, translation: undefined, translationError: "翻译已停止" })
+    else if (target) await translateRow(rowById(id)!, target, done)
+    else await saveResult(id)
   } catch (e) {
     patch(id, { status: cancelling() ? "cancelled" : "failed", error: errorText(e) })
   } finally {
@@ -495,11 +687,29 @@ async function processRow(row: BatchRow, mode: RecognitionMode) {
 
 // Only this loop owns the inference worker. Re-read the queue after every
 // result so removing, reprioritising and cancelling cannot start a stale row.
-export async function runQueue(mode: RecognitionMode, onResult: () => void) {
-  if (batchBusy(batch()) || !batch().rows.some((r) => r.status === "ready")) return
-  setBatch({ phase: "running", paused: false, notice: "" })
+export async function runQueue(mode: RecognitionMode, onResult: () => void, fillOnly = false) {
+  const { rows, target } = batch()
+  if (batchBusy(batch())) return
+  if (fillOnly ? !target || !rows.some(canTranslate) : !rows.some((r) => r.status === "ready")) return
+  // Only an explicit fill operation can touch completed drafts. New drops
+  // during that operation must wait for a separate speech model check.
+  const drafts = new Map<string, BatchRow>()
+  if (fillOnly) for (const row of rows) if (canTranslate(row)) drafts.set(row.id, row)
+  setBatch({
+    phase: "running",
+    paused: false,
+    notice: "",
+    rows: fillOnly ? rows.map((r) => (drafts.has(r.id) ? { ...r, status: "queuedTranslation" } : r)) : rows,
+  })
   try {
     while (batch().phase === "running") {
+      if (fillOnly && target) {
+        const next = batch().rows.find((r) => r.status === "queuedTranslation")
+        if (!next) break
+        await translateRow(next, target)
+        onResult()
+        continue
+      }
       const next = batch().rows.find((r) => r.status === "ready" || r.status === "checking")
       if (!next) break
       if (next.status === "checking") {
@@ -518,9 +728,16 @@ export async function runQueue(mode: RecognitionMode, onResult: () => void) {
       onResult()
     }
   } finally {
+    const remaining = batch().rows
     const paused =
-      batch().phase !== "running" && batch().rows.some((r) => r.status === "ready" || r.status === "checking")
-    setBatch({ phase: "idle", job: undefined, paused })
+      batch().phase !== "running" &&
+      remaining.some((r) => ["ready", "checking", "queuedTranslation"].includes(r.status))
+    setBatch({
+      phase: "idle",
+      job: undefined,
+      paused,
+      rows: remaining.map((r) => (r.status === "queuedTranslation" ? drafts.get(r.id)! : r)),
+    })
     persist()
   }
 }

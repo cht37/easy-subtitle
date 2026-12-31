@@ -74,7 +74,7 @@ import {
   type DialogName,
 } from "./studio"
 import { toggleFind } from "./Transcript"
-import { translationSource } from "./translation"
+import { targets, translationSource } from "./translation"
 
 const TranslationDialog = lazy(async () => ({
   default: (await import("./TranslationPanel")).TranslationDialog,
@@ -87,6 +87,7 @@ const titles: Record<DialogName, string> = {
   new: "新建文稿",
   search: "搜索命令、字幕或时间",
   prepare: "准备本机识别模型",
+  batchTranslation: "准备本机翻译模型",
   track: "音轨与语音识别",
   batchTrack: "选择音轨",
   delete: "删除当前字幕？",
@@ -325,32 +326,50 @@ function Create() {
 
 function ModelDialog({ resume }: { resume: boolean }) {
   const queue = useBatch((s) => s.visible)
+  const target = useBatch((s) => s.target)
+  const translation = useStudio((s) => (s.modal === "batchTranslation" ? s.batchTranslation : null))
   const downloading = useStudio((s) => s.downloading)
-  const status = useStudio((s) => s.models)
+  const speech = useStudio((s) => s.models)
+  const status = translation?.status ?? speech
   const profile = useStudio((s) => recognitionModes[s.recognitionMode])
   useEffect(() => {
-    if (!get().models) void models().catch(fail)
+    if (!translation && !get().models) void models().catch(fail)
   }, [])
   const [bytes, total] = downloading ?? [0, status?.missingBytes ?? 0]
+  const afterDownload = !queue
+    ? "准备好后会自动继续当前影片。"
+    : target
+      ? "准备好后会单独检查翻译模型。"
+      : "准备好后会自动开始批量识别。"
   return (
     <div className="models">
       <div className="engine">
-        <Cpu size={26} />
+        {translation ? <Languages size={26} /> : <Cpu size={26} />}
         <div>
-          <strong>Whisper {profile.model}</strong>
-          <span>Silero VAD · 人声检测</span>
+          <strong>{translation ? "Hy-MT2-1.8B · Q4_K_M" : "Whisper " + profile.model}</strong>
+          <span>{translation && target ? "字幕翻译 · " + targets[target] : "Silero VAD · 人声检测"}</span>
         </div>
-        {!downloading && <Recognition />}
+        {!downloading && !translation && <Recognition />}
       </div>
       {downloading ? (
         <>
           <div className="progress-label">
-            <span>正在下载并校验</span>
+            <span>{translation ? "正在下载并校验翻译模型" : "正在下载并校验"}</span>
             <span>
               {(bytes / 1048576).toFixed(1)} / {(total / 1048576).toFixed(1)} MiB
             </span>
           </div>
           <progress value={bytes} max={total || 1} />
+        </>
+      ) : translation ? (
+        <>
+          <p>
+            首次使用需从 Hugging Face 下载腾讯翻译模型，约{" "}
+            {(translation.status.missingBytes / 1073741824).toFixed(2)} GiB。校验后自动开始
+            {translation.fillOnly ? "补译缺失字幕" : "批量识别和翻译"}。
+          </p>
+          <p className="hint">翻译在本机进行，影片、声音和文稿不会上传。暂不下载会保留队列。</p>
+          <p className="model-path">{translation.status.directory}</p>
         </>
       ) : (
         <>
@@ -364,7 +383,7 @@ function ModelDialog({ resume }: { resume: boolean }) {
                     ? (status.missingBytes / 1073741824).toFixed(2) + " GiB"
                     : Math.ceil(status.missingBytes / 1048576) + " MiB") +
                   " 的模型文件，请预留足够的磁盘空间。" +
-                  (resume ? (queue ? "准备好后会自动开始批量识别。" : "准备好后会自动继续当前影片。") : "")
+                  (resume ? afterDownload : "")
                 : "模型已校验，可在断网时从影片原声生成字幕。"}
           </p>
           <p className="hint">语音识别只在本机进行。影片、声音和文稿不会上传。</p>
@@ -1056,7 +1075,9 @@ export function Modals() {
               </div>
             </>
           )}
-          {(modal === "prepare" || modal === "models") && <ModelDialog resume={modal === "prepare"} />}
+          {(modal === "prepare" || modal === "models" || modal === "batchTranslation") && (
+            <ModelDialog resume={modal === "prepare"} />
+          )}
           {modal === "shortcuts" && <Shortcuts />}
           {modal === "style" && <Style />}
           {project && (

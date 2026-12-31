@@ -5,7 +5,7 @@ use anyhow::{ensure, Context};
 use ez_subtitle::{
     domain::{Project, ProjectInfo, Stage},
     store::Store,
-    subtitles::{self, ExportOptions, Format},
+    subtitles::{self, Content, ExportOptions, Format},
 };
 use serde::Serialize;
 use std::{
@@ -85,6 +85,8 @@ pub struct Inspection {
     info: ProjectInfo,
     existing: Option<ProjectInfo>,
     count: Option<i64>,
+    translated: i64,
+    missing: i64,
 }
 
 // A retry may refer to a fork of an edited film. Use its metadata only:
@@ -125,10 +127,11 @@ pub async fn inspect_batch_file(
         Some(project) => Some(project),
         None => studio.store.imported_media(&info)?,
     };
-    let count = existing
+    let (count, translated, missing) = existing
         .as_ref()
-        .map(|p| studio.store.cue_count(&p.id))
-        .transpose()?;
+        .map(|p| studio.store.cue_counts(&p.id))
+        .transpose()?
+        .unwrap_or_default();
     studio
         .queued
         .lock()
@@ -136,8 +139,10 @@ pub async fn inspect_batch_file(
         .insert(info.id.clone(), info.clone());
     Ok(Inspection {
         info,
+        count: existing.as_ref().map(|_| count),
         existing,
-        count,
+        translated,
+        missing,
     })
 }
 
@@ -149,7 +154,12 @@ pub fn release_batch_files(studio: State<'_, Studio>, ids: Vec<String>) {
     }
 }
 
-fn attach(store: &Store, mut info: ProjectInfo, previous: Option<&str>) -> anyhow::Result<Project> {
+fn attach(
+    store: &Store,
+    mut info: ProjectInfo,
+    previous: Option<&str>,
+    existing_only: bool,
+) -> anyhow::Result<Project> {
     let path = info.media.path()?;
     let key = import_key(Some(path), None).context("无法读取原片，请重新添加")?;
     ensure!(
@@ -159,6 +169,7 @@ fn attach(store: &Store, mut info: ProjectInfo, previous: Option<&str>) -> anyho
     if let Some(old) = previous_project(store, &info, previous) {
         return store.load(&old.id);
     }
+    ensure!(!existing_only, "原稿已变化或不存在，请重新添加此文件");
     info.id = ez_subtitle::domain::id();
     info.updated_at = ez_subtitle::domain::now_ms();
     store.create(info, vec![])
@@ -169,6 +180,7 @@ pub async fn batch_project(
     studio: State<'_, Studio>,
     id: String,
     previous: Option<String>,
+    existing_only: Option<bool>,
 ) -> Response<Project> {
     let info = studio
         .queued
@@ -177,7 +189,12 @@ pub async fn batch_project(
         .get(&id)
         .cloned()
         .context("请重新添加此文件")?;
-    Ok(attach(&studio.store, info, previous.as_deref())?)
+    Ok(attach(
+        &studio.store,
+        info,
+        previous.as_deref(),
+        existing_only.unwrap_or_default(),
+    )?)
 }
 
 #[derive(Serialize)]
@@ -194,6 +211,7 @@ fn export_one(
     id: &str,
     folder: Option<&Path>,
     temp: &Path,
+    content: Content,
 ) -> anyhow::Result<PathBuf> {
     let project = store.load(id)?;
     ensure!(
@@ -207,7 +225,10 @@ fn export_one(
     let text = subtitles::render(
         &project.cues,
         project.info.media.duration_ms,
-        &ExportOptions::default(),
+        &ExportOptions {
+            content,
+            ..Default::default()
+        },
     )?;
     let name = stem(source);
     for n in 1..=10_000 {
@@ -230,11 +251,18 @@ pub async fn export_batch(
     studio: State<'_, Studio>,
     ids: Vec<String>,
     choose_folder: bool,
+    content: Option<Content>,
 ) -> Response<Option<Vec<ExportResult>>> {
+    let content = content.unwrap_or_default();
     let folder = if choose_folder {
+        let kind = match content {
+            Content::Source => "原文",
+            Content::Translation => "译文",
+            Content::Both | Content::SourceFirst => "双语",
+        };
         let Some(dir) = rfd::AsyncFileDialog::new()
             .set_parent(&window)
-            .set_title("批量导出原文 SRT（同名文件自动编号）")
+            .set_title(format!("批量导出{kind} SRT（同名文件自动编号）"))
             .pick_folder()
             .await
         else {
@@ -246,7 +274,7 @@ pub async fn export_batch(
     };
     let mut results = Vec::new();
     for id in ids {
-        let result = export_one(&studio.store, &id, folder.as_deref(), &studio.temp);
+        let result = export_one(&studio.store, &id, folder.as_deref(), &studio.temp, content);
         let (path, error) = match result {
             Ok(path) => {
                 // A background sidecar must not change the editor's
@@ -299,15 +327,24 @@ mod tests {
         let staged = pending(path.clone());
         assert!(store.imported_media(&staged).unwrap().is_none());
         assert!(store.list().unwrap().is_empty());
-        let first = attach(&store, staged.clone(), None).unwrap();
+        assert!(attach(&store, staged.clone(), Some("missing"), true).is_err());
+        assert!(store.list().unwrap().is_empty());
+        let first = attach(&store, staged.clone(), None, false).unwrap();
         let found = store.imported_media(&staged).unwrap().unwrap();
         assert_eq!(first.info.id, found.id);
         assert_eq!(
-            attach(&store, staged.clone(), None).unwrap().info.id,
+            attach(&store, staged.clone(), None, false).unwrap().info.id,
+            found.id
+        );
+        assert_eq!(
+            attach(&store, staged.clone(), Some(&found.id), true)
+                .unwrap()
+                .info
+                .id,
             found.id
         );
         fs::write(path, b"changed video").unwrap();
-        assert!(attach(&store, staged, Some(&found.id)).is_err());
+        assert!(attach(&store, staged, Some(&found.id), true).is_err());
         assert_eq!(store.list().unwrap().len(), 1);
     }
 
@@ -326,12 +363,13 @@ mod tests {
             let ready = store
                 .create(info, vec![Cue::new(0, 1000, sub.to_string())])
                 .unwrap();
-            assert_eq!(store.cue_count(&ready.info.id).unwrap(), 1);
-            let output = export_one(&store, &ready.info.id, Some(root), root).unwrap();
+            assert_eq!(store.cue_counts(&ready.info.id).unwrap(), (1, 0, 1));
+            let output =
+                export_one(&store, &ready.info.id, Some(root), root, Content::Source).unwrap();
             assert_eq!(output, root.join(format!("发布 ({}).srt", index + 2)));
             assert!(fs::read_to_string(output).unwrap().contains(*sub));
             assert_eq!(
-                export_one(&store, &ready.info.id, None, root).unwrap(),
+                export_one(&store, &ready.info.id, None, root, Content::Source).unwrap(),
                 source.with_extension("srt")
             );
             assert_eq!(fs::read(source).unwrap(), b"video");
@@ -343,6 +381,44 @@ mod tests {
                 vec![],
             )
             .unwrap();
-        assert!(export_one(&store, &unfinished.info.id, None, root).is_err());
+        assert!(export_one(&store, &unfinished.info.id, None, root, Content::Source).is_err());
+    }
+
+    #[test]
+    fn translation_exports_use_current_cues_and_never_drop_an_untranslated_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = Store::open(&root.join("studio.db")).unwrap();
+        let path = root.join("短片.mp4");
+        fs::write(&path, b"video").unwrap();
+        let mut info = pending(path);
+        info.stage = Stage::Complete;
+        let mut first = Cue::new(30, 700, "おはよう".into());
+        first.translation = "早上好".into();
+        let mut locked = Cue::new(800, 1300, "駅".into());
+        locked.locked = true;
+        let third = Cue::new(1800, 2500, "明日".into());
+        let project = store.create(info, vec![first, locked, third]).unwrap();
+        let id = &project.info.id;
+        assert_eq!(store.cue_counts(id).unwrap(), (3, 1, 1));
+        let export = |content| export_one(&store, id, None, root, content);
+        let error = export(Content::Translation).unwrap_err();
+        assert!(error.to_string().contains("第 2 句"));
+        assert!(!root.join("短片.srt").exists());
+        for (mode, lines) in [
+            (Content::Both, "早上好\nおはよう"),
+            (Content::SourceFirst, "おはよう\n早上好"),
+            (Content::Source, "おはよう"),
+        ] {
+            let text = fs::read_to_string(export(mode).unwrap())
+                .unwrap()
+                .replace("\r\n", "\n");
+            assert!(text.contains(&format!("00:00:00,030 --> 00:00:00,700\n{lines}\n\n")));
+            assert!(text.contains("\n駅\n"));
+            assert!(text.contains("\n明日\n"));
+            if matches!(mode, Content::Source) {
+                assert!(!text.contains("早上好"));
+            }
+        }
     }
 }

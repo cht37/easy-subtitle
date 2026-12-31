@@ -11,7 +11,7 @@
 .batch-option,
 .batch-stop,
 .batch-save,
-.batch-sidecar,
+.batch-check,
 .batch-progress > div,
 .batch-note {
   display: flex;
@@ -303,10 +303,11 @@
   margin: 2px 0 0 21px;
 }
 .batch-state.failed,
+.batch-state.incomplete,
 .batch-state.silent {
   color: var(--red);
 }
-.batch-state.done svg,
+.batch-state.done:not(.incomplete) svg,
 .batch-state.existing svg {
   color: var(--lime);
 }
@@ -354,6 +355,15 @@
   font-weight: 510;
   color: var(--text);
 }
+.batch-choice {
+  margin: 7px 0 7px 25px;
+  font-size: 13px;
+}
+.batch-choice .tool {
+  font-size: 12.5px;
+  padding-inline: 9px;
+  gap: 6px;
+}
 .batch-options p,
 .batch-controls p {
   color: var(--quiet);
@@ -381,7 +391,7 @@
   padding-top: 21px;
 }
 .batch-save,
-.batch-sidecar {
+.batch-check {
   gap: 9px;
   font-size: 13px;
   color: var(--text);
@@ -390,19 +400,22 @@
 .batch-save svg {
   color: var(--lime);
 }
-.batch-sidecar {
+.batch-check input:disabled + span {
+  opacity: 0.85;
+}
+.batch-check {
   margin: 7px 0;
   cursor: pointer;
   position: relative;
 }
-.batch-sidecar input {
+.batch-check input {
   position: absolute;
   opacity: 0;
   width: 16px;
   height: 16px;
   cursor: pointer;
 }
-.batch-sidecar > span {
+.batch-check > span {
   width: 16px;
   height: 16px;
   display: grid;
@@ -411,20 +424,20 @@
   border-radius: 4px;
   color: transparent;
 }
-.batch-sidecar input:checked + span {
+.batch-check input:checked + span {
   border-color: var(--lime);
   color: var(--base);
   background: var(--lime);
 }
-.batch-sidecar input:checked + span svg {
+.batch-check input:checked + span svg {
   stroke-width: 2.6;
 }
-.batch-sidecar input:focus-visible + span {
+.batch-check input:focus-visible + span {
   outline: 2px solid var(--coral);
   outline-offset: 3px;
 }
-.batch-sidecar:has(:disabled),
-.batch-sidecar input:disabled {
+.batch-check:has(:disabled),
+.batch-check input:disabled {
   cursor: default;
 }
 .batch-sidecar + p {
@@ -585,6 +598,54 @@
   .batch-row {
     min-height: 74px;
     padding-block: 11px;
+  }
+}
+/* Use the space left by the fixed queue actions. On a short desktop window
+   keep the language, subtitle content and save controls together. */
+@media (min-width: 861px) {
+  .batch-options {
+    container: batch-options / size;
+  }
+}
+@container batch-options (height < 515px) {
+  .batch-options h2 {
+    margin-bottom: 9px;
+  }
+  .batch-options h2:not(:first-child) {
+    margin: 12px 0 7px;
+    padding-top: 12px;
+  }
+  .batch-option + p {
+    margin: 5px 0 12px;
+  }
+  .batch-option:first-of-type + p {
+    display: none;
+  }
+  .batch-option:first-of-type {
+    margin-bottom: 7px;
+  }
+  .batch-choice,
+  .batch-check {
+    margin-block: 5px;
+  }
+}
+@container batch-options (height < 421px) {
+  .batch-option + p {
+    display: none;
+  }
+  .batch-model.tool {
+    margin-top: 3px;
+  }
+  .batch-sidecar + p {
+    line-height: 1.5;
+  }
+}
+@container batch-options (height < 358px) {
+  .batch-save {
+    display: none;
+  }
+  .batch-choice {
+    min-height: 26px;
   }
 }
 @media (max-width: 860px) {

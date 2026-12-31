@@ -1,7 +1,19 @@
 import { create } from "zustand"
 import { api, native } from "./api"
 import { isMac } from "./platform"
-import { addPaths, addSamples, batch, batchBusy, runQueue, setBatch, showQueue, summary } from "./batch"
+import {
+  addPaths,
+  addSamples,
+  batch,
+  batchBusy,
+  canTranslate,
+  processing,
+  runQueue,
+  setBatch,
+  showQueue,
+  summary,
+  syncBatchProject,
+} from "./batch"
 import {
   applyEdit,
   atTime,
@@ -32,6 +44,7 @@ export type DialogName =
   | "new"
   | "search"
   | "prepare"
+  | "batchTranslation"
   | "track"
   | "batchTrack"
   | "delete"
@@ -80,6 +93,7 @@ type Studio = {
   toast: string
   path: string
   models: ModelStatus | null
+  batchTranslation: { status: ModelStatus; fillOnly: boolean } | null
   downloading: [number, number] | null
 }
 
@@ -133,6 +147,7 @@ export const useStudio = create<Studio>(() => ({
   toast: "",
   path: "",
   models: null,
+  batchTranslation: null,
   downloading: null,
 }))
 export const get = useStudio.getState
@@ -269,7 +284,7 @@ function enter(project: Project) {
     captions: true,
     captionMode: info.media.sample || cues.some((c) => c.translation) ? "both" : "source",
     translationPanel: false,
-    translationTarget: null,
+    translationTarget: batch().rows.find((r) => r.projectId === info.id)?.lastTarget ?? null,
     translationRequest: null,
     alert: "",
     path: "",
@@ -295,9 +310,11 @@ export async function openProject(promise: () => Promise<Project>, loading = "�
     const project = await promise()
     if (
       isActive(project.info.stage) ||
-      batch().rows.some((r) => r.projectId === project.info.id && r.status === "running")
+      batch().rows.some(
+        (r) => r.projectId === project.info.id && (processing(r) || r.status === "queuedTranslation"),
+      )
     ) {
-      fail("此影片正在批量识别，出稿后即可打开。")
+      fail("队列正在处理这份稿件，完成后即可打开。")
       return
     }
     setBatch({ visible: false })
@@ -329,14 +346,7 @@ export function openBatch() {
   player.pause()
   set({ modal: null, expanded: false, alert: "", toast: "", path: "" })
   const current = get().project
-  if (current)
-    setBatch((s) => ({
-      rows: s.rows.map((row) =>
-        row.projectId === current.info.id && row.count !== current.cues.length
-          ? { ...row, count: current.cues.length }
-          : row,
-      ),
-    }))
+  if (current) syncBatchProject(current)
   showQueue(get().language)
 }
 
@@ -409,20 +419,31 @@ export async function importWeb(file?: File) {
   })
 }
 
-export async function startBatch() {
+export async function startBatch(fillOnly = false) {
   if (!batch().visible || batchBusy(batch()) || !canSwitch()) return
-  const { ready, checking } = summary(batch().rows)
-  if (!ready || checking) return
+  const { rows, target } = batch()
+  const { ready, checking } = summary(rows)
+  if (checking || (fillOnly ? !native || !target || !rows.some(canTranslate) : !ready)) return
   set({ alert: "", modal: null })
   if (native) {
     setBatch({ phase: "checking" })
     set({ loading: "正在检查本机模型" })
     try {
-      const status = await models()
-      if (!status) return
-      if (status.missingBytes) {
-        dialog("prepare")
-        return
+      if (!fillOnly) {
+        const status = await models()
+        if (!status) return
+        if (status.missingBytes) {
+          dialog("prepare")
+          return
+        }
+      }
+      if (target) {
+        const status = await api.models("translation")
+        if (status.missingBytes) {
+          set({ batchTranslation: { status, fillOnly } })
+          dialog("batchTranslation")
+          return
+        }
       }
     } catch (e) {
       fail(e)
@@ -432,22 +453,25 @@ export async function startBatch() {
       set({ loading: "" })
     }
   }
-  // An untouched cancelled project may be retried in place. Do not leave
-  // its old revision mounted in the editor while the queue replaces it.
+  // Translation and retries can change the mounted project's revision.
+  // Never leave the editor pointing at the old copy in the background.
   const current = get().project
   if (
     current &&
-    !needsNewDraft(current) &&
-    batch().rows.some((r) => r.status === "ready" && r.projectId === current.info.id)
+    batch().rows.some(
+      (r) =>
+        r.projectId === current.info.id &&
+        (fillOnly ? canTranslate(r) : r.status === "ready" && !needsNewDraft(current)),
+    )
   ) {
     home()
     setBatch({ visible: true })
   }
-  await runQueue(get().recognitionMode, () => void refresh())
+  await runQueue(get().recognitionMode, () => void refresh(), fillOnly)
   if (!batch().visible) {
     const { completed, issues } = summary(batch().rows)
     notify(
-      "批量识别" +
+      (fillOnly ? "批量补译" : target ? "识别并翻译" : "批量识别") +
         (batch().paused ? "已暂停" : "已结束") +
         " · " +
         completed +
@@ -535,16 +559,19 @@ export async function prepare() {
 }
 
 export async function download() {
-  if (get().downloading || !get().models?.missingBytes) return
+  const translation = get().modal === "batchTranslation" ? get().batchTranslation : null
+  const status = translation ? translation.status : get().models
+  if (get().downloading || !status?.missingBytes) return
   const resume = get().modal === "prepare"
-  const group = recognitionModes[get().recognitionMode].group
-  set({ downloading: [0, get().models?.missingBytes ?? 0], alert: "" })
+  const group = translation ? "translation" : recognitionModes[get().recognitionMode].group
+  set({ downloading: [0, status.missingBytes], alert: "" })
   try {
     const ok = await api.download((progress) => set({ downloading: progress }), group)
     if (ok) {
-      await models()
+      if (!translation) await models()
       set({ downloading: null, modal: null })
-      if (resume) await (batch().visible ? startBatch() : prepare())
+      if (translation) await startBatch(translation.fillOnly)
+      else if (resume) await (batch().visible ? startBatch() : prepare())
       else notify("模型已就绪，可以离线转写")
     }
   } catch (e) {
@@ -595,6 +622,7 @@ export async function commit(change: Change, mode: "new" | "undo" | "redo" = "ne
     const original = mode === "undo" ? { before: change.after, after: change.before } : change
     const hadTranslations = project.cues.some((c) => c.translation)
     const hasTranslations = next.cues.some((c) => c.translation)
+    syncBatchProject(next)
     set({
       project: next,
       ...(hadTranslations !== hasTranslations
