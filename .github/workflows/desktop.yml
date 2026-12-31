@@ -96,16 +96,18 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &packages |
-            ${{ matrix.installer }}
-            ${{ matrix.checksums }}
+            release/EZ-Subtitle-*-x64-setup.exe
             release/EZ-Subtitle-*-Windows-x64.zip
+            release/SHA256SUMS.txt
+            release/EZ-Subtitle-*-macOS-arm64.dmg
+            release/EZ-Subtitle-*-macOS-arm64.dmg.sha256
           key: packages-${{ github.run_id }}-${{ matrix.host }}-${{ github.run_attempt }}
           enableCrossOsArchive: true
 
   deliver:
     name: Artifacts · ${{ matrix.platform }}
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (!github.event.repository.private || vars.EZ_SUBTITLE_DELIVERY != 'draft') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy: *targets
@@ -118,16 +120,17 @@ jobs:
           restore-keys: packages-${{ github.run_id }}-${{ matrix.host }}-
           enableCrossOsArchive: true
           fail-on-cache-miss: true
-      - name: Verify the transferred files before upload
+      - name: Verify the Windows packages
+        if: matrix.platform == 'Windows x64'
         shell: bash
         working-directory: release
-        run: |
-          if [[ -f SHA256SUMS.txt ]]; then
-            unzip -q EZ-Subtitle-*-Windows-x64.zip '*/EZ Subtitle.exe'
-            tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict
-          else
-            sha256sum --check --strict EZ-Subtitle-*-macOS-arm64.dmg.sha256
-          fi
+        run: &check-windows |
+          unzip -q EZ-Subtitle-*-Windows-x64.zip '*/EZ Subtitle.exe'
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict
+      - name: Verify the Mac disk image
+        if: matrix.platform == 'macOS arm64'
+        working-directory: release
+        run: &check-mac sha256sum --check --strict EZ-Subtitle-*-macOS-arm64.dmg.sha256
 
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,3 +154,70 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 3
+
+  draft:
+    name: Private draft · Windows + macOS
+    needs: build
+    if: github.event.repository.private && vars.EZ_SUBTITLE_DELIVERY == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # This is the only write-enabled job. Never check out or run project code here.
+    permissions:
+      contents: write
+    steps:
+      - name: Restore Windows packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *packages
+          key: packages-${{ github.run_id }}-x86_64-pc-windows-msvc-${{ github.run_attempt }}
+          restore-keys: packages-${{ github.run_id }}-x86_64-pc-windows-msvc-
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Restore Mac disk image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *packages
+          key: packages-${{ github.run_id }}-aarch64-apple-darwin-${{ github.run_attempt }}
+          restore-keys: packages-${{ github.run_id }}-aarch64-apple-darwin-
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Verify the Windows packages
+        shell: bash
+        working-directory: release
+        run: *check-windows
+      - name: Verify the Mac disk image
+        working-directory: release
+        run: *check-mac
+      - name: Create an unpublished draft and verify its downloads
+        working-directory: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          files=(EZ-Subtitle-*-x64-setup.exe EZ-Subtitle-*-Windows-x64.zip SHA256SUMS.txt
+                 EZ-Subtitle-*-macOS-arm64.dmg EZ-Subtitle-*-macOS-arm64.dmg.sha256)
+          [[ ${#files[@]} == 5 ]]
+          version=${files[0]#EZ-Subtitle-}
+          version=${version%-x64-setup.exe}
+          tag="desktop-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          sha256sum "${files[@]}" > "$RUNNER_TEMP/expected.sha256"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          [查看自动构建 #$GITHUB_RUN_NUMBER]($run) · 提交 $GITHUB_SHA
+
+          - Windows 10 / 11 x64 可选安装程序或便携 ZIP。请完整解压便携版。
+          - Apple Silicon Mac 需要 macOS 14 或更高版本。DMG 内的应用使用临时签名，未经 Apple 公证。
+          - 模型按需下载。两端各有一份 SHA-256 校验文件。
+          EOF
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "EZ Subtitle $version · $GITHUB_REF_NAME · #$GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
+          gh release view "$tag" --json isDraft,targetCommitish,url,assets > "$RUNNER_TEMP/draft.json"
+          jq -e '.isDraft and .targetCommitish == env.GITHUB_SHA and (.assets | length == 5)' "$RUNNER_TEMP/draft.json"
+          url=$(jq -r .url "$RUNNER_TEMP/draft.json")
+          gh release download "$tag" --dir "$RUNNER_TEMP/download"
+          (cd "$RUNNER_TEMP/download" && sha256sum --check --strict "$RUNNER_TEMP/expected.sha256")
+          echo "### [下载 Windows 和 Mac 构建包（私有草稿）]($url)" >> "$GITHUB_STEP_SUMMARY"

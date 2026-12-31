@@ -14,7 +14,10 @@
 
 ### 下载桌面版
 
-登录 GitHub，打开 [Actions → Desktop builds](https://github.com/cht37/easy-subtitle/actions/workflows/desktop.yml)，选择 `main` 上最近一次成功的构建，在页面下方的 **Artifacts** 下载。每次构建的文件保留 3 天，校验值也会显示在运行摘要中。
+登录 GitHub，打开 [Actions → Desktop builds](https://github.com/cht37/easy-subtitle/actions/workflows/desktop.yml)，选择 `main` 上最近一次成功的构建。运行摘要中会显示文件的 SHA-256。
+
+- 私有草稿模式下，点击摘要中的「下载 Windows 和 Mac 构建包」，或在 [Releases](https://github.com/cht37/easy-subtitle/releases) 找到对应构建编号的 **Draft**。查看草稿需要仓库写入权限。
+- 常规模式下，在运行页面下方的 **Artifacts** 下载。附件保留 3 天。
 
 | 系统 | 下载文件 | SHA-256 校验文件 |
 | --- | --- | --- |
@@ -76,9 +79,11 @@ npm.cmd run desktop
 
 [`app/`](app/) 是 React 与 TypeScript 工作台，[`src-tauri/`](src-tauri/) 是 Rust 与 Tauri 2 桌面宿主。[语音识别](tools/speech/)和[中日翻译](tools/translation/)各自在本机进程中运行。
 
-[桌面构建工作流](.github/workflows/desktop.yml)在每次推送时分别在 Windows 和 macOS 上运行，也可以在 Actions 中点 **Run workflow** 选择分支手动构建。同一分支连续推送时会取消尚未完成的旧构建。两端独立运行测试、打包和验包，通过后上传各自的文件。构建不包含模型权重，也不会自动创建 GitHub Release。
+[桌面构建工作流](.github/workflows/desktop.yml)在每次推送时分别在 Windows 和 macOS 上运行，也可以在 Actions 中点 **Run workflow** 选择分支手动构建。同一分支连续推送时会取消尚未完成的旧构建。两端独立运行测试、打包和验包。构建不包含模型权重，不会自动发布正式版本。
 
-如果只有 **Artifacts** 任务失败，解决上传问题后可选 **Re-run failed jobs**。工作流会从本次运行的缓存恢复已验过的文件，重新校验 SHA-256 后再上传。缓存已过期或被移除时，请用 **Re-run all jobs** 重新构建。
+默认使用 Actions 附件。私有仓库的附件存储额度用尽时，可在 **Settings → Secrets and variables → Actions → Variables** 将仓库变量 `EZ_SUBTITLE_DELIVERY` 设为 `draft`。两个平台都通过后，独立的 **Private draft** 任务会创建一份未发布的草稿，将五个文件全部下载回来校验。只有这个任务具有仓库内容写入权限。草稿需手动清理。额度恢复后，将变量改为 `artifacts` 即可让新构建恢复使用附件。
+
+如果只有交付任务失败，解决上传问题后可选 **Re-run failed jobs**。工作流会从本次运行的缓存恢复已验过的文件，重新校验 SHA-256 后再上传。缓存已过期或被移除时，请用 **Re-run all jobs** 重新构建。
 
 **开发 Mac 桌面版**需要 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。在仓库根目录运行以下命令，首次启动会从校验过的源码构建运行组件。
 
