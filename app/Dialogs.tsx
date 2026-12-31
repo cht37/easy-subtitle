@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ListMusic,
+  ListVideo,
   Pause,
   Pencil,
   Plus,
@@ -23,6 +24,7 @@ import {
   X,
 } from "lucide-react"
 import { api, native } from "./api"
+import { editRow, filename, useBatch } from "./batch"
 import { Button } from "./controls"
 import { scriptChange, scripts, type Script, type Source } from "./conversion"
 import {
@@ -41,6 +43,7 @@ import {
   type ExportOptions,
   type Format,
   type Project,
+  type ProjectInfo,
   type RecognitionMode,
 } from "./domain"
 import { ImportZone, Recognition, RecognitionSettings, Recent, SampleCard } from "./Home"
@@ -58,6 +61,7 @@ import {
   get,
   models,
   notify,
+  openBatch,
   openProject,
   prepare,
   refresh,
@@ -65,6 +69,7 @@ import {
   showTranslation,
   selected,
   set,
+  startBatch,
   useStudio,
   type DialogName,
 } from "./studio"
@@ -83,6 +88,7 @@ const titles: Record<DialogName, string> = {
   search: "搜索命令、字幕或时间",
   prepare: "准备本机识别模型",
   track: "音轨与语音识别",
+  batchTrack: "选择音轨",
   delete: "删除当前字幕？",
   shortcuts: "键盘快捷键",
   projects: "全部项目",
@@ -318,6 +324,7 @@ function Create() {
 }
 
 function ModelDialog({ resume }: { resume: boolean }) {
+  const queue = useBatch((s) => s.visible)
   const downloading = useStudio((s) => s.downloading)
   const status = useStudio((s) => s.models)
   const profile = useStudio((s) => recognitionModes[s.recognitionMode])
@@ -357,7 +364,7 @@ function ModelDialog({ resume }: { resume: boolean }) {
                     ? (status.missingBytes / 1073741824).toFixed(2) + " GiB"
                     : Math.ceil(status.missingBytes / 1048576) + " MiB") +
                   " 的模型文件，请预留足够的磁盘空间。" +
-                  (resume ? "准备好后会自动继续当前影片。" : "")
+                  (resume ? (queue ? "准备好后会自动开始批量识别。" : "准备好后会自动继续当前影片。") : "")
                 : "模型已校验，可在断网时从影片原声生成字幕。"}
           </p>
           <p className="hint">语音识别只在本机进行。影片、声音和文稿不会上传。</p>
@@ -378,8 +385,8 @@ function ModelDialog({ resume }: { resume: boolean }) {
         </Footer>
       ) : status && resume ? (
         <Footer>
-          <Button className="solid" onClick={() => void prepare()}>
-            开始识别
+          <Button className="solid" onClick={() => void (queue ? startBatch() : prepare())}>
+            {queue ? "开始批量识别" : "开始识别"}
           </Button>
         </Footer>
       ) : (
@@ -393,17 +400,21 @@ function ModelDialog({ resume }: { resume: boolean }) {
   )
 }
 
-function Tracks({ project }: { project: Project }) {
-  const [track, chooseTrack] = useState(() => get().track)
-  const [language, chooseLanguage] = useState(() => get().language)
-  const preferred = useStudio((s) => s.recognitionMode)
-  const [selectedMode, chooseMode] = useState<RecognitionMode | null>(null)
-  const mode = selectedMode ?? preferred
-  const { info } = project
+function TrackPicker({
+  info,
+  track,
+  chooseTrack,
+  startAt = 0,
+}: {
+  info: ProjectInfo
+  track: number | null
+  chooseTrack: (index: number) => void
+  startAt?: number
+}) {
   const audio = useRef<HTMLAudioElement | null>(null)
   const generation = useRef(0)
   const [playing, setPlaying] = useState<number | null>(null)
-  const [position, positionAt] = useState(Math.min(player.now(), Math.max(0, info.media.durationMs - 500)))
+  const [position, positionAt] = useState(Math.min(startAt, Math.max(0, info.media.durationMs - 500)))
   function stop() {
     generation.current++
     audio.current?.pause()
@@ -437,7 +448,7 @@ function Tracks({ project }: { project: Project }) {
     }
   }
   return (
-    <div className="track-form">
+    <>
       <p className="hint">请选择包含对白或旁白的音轨。可移动下方滑块，从指定位置试听 12 秒。</p>
       <div className="track-list">
         {info.media.tracks.map((t, i) => (
@@ -480,6 +491,46 @@ function Tracks({ project }: { project: Project }) {
         />
         <span>{clock(info.media.durationMs, 0)}</span>
       </div>
+    </>
+  )
+}
+
+function BatchTracks() {
+  const row = useBatch((s) => s.rows.find((r) => r.id === s.trackRow))
+  const [track, chooseTrack] = useState(row?.track ?? null)
+  if (!row?.info) return <p>该文件已从队列移出。</p>
+  return (
+    <div className="track-form">
+      <strong className="block truncate" title={row.path}>
+        {filename(row.path)}
+      </strong>
+      <TrackPicker info={row.info} track={track} chooseTrack={chooseTrack} />
+      <Footer>
+        <Button
+          className="solid"
+          disabled={track === null || row.status !== "ready"}
+          onClick={() => {
+            if (track !== null) editRow(row.id, { track })
+            dialog(null)
+          }}
+        >
+          使用此音轨
+        </Button>
+      </Footer>
+    </div>
+  )
+}
+
+function Tracks({ project }: { project: Project }) {
+  const [track, chooseTrack] = useState(() => get().track)
+  const [language, chooseLanguage] = useState(() => get().language)
+  const preferred = useStudio((s) => s.recognitionMode)
+  const [selectedMode, chooseMode] = useState<RecognitionMode | null>(null)
+  const mode = selectedMode ?? preferred
+  const { info } = project
+  return (
+    <div className="track-form">
+      <TrackPicker info={info} track={track} chooseTrack={chooseTrack} startAt={player.now()} />
       <RecognitionSettings language={language} onLanguage={chooseLanguage} mode={mode} onMode={chooseMode} />
       <p className="hint mode-tip">
         <strong>Whisper {recognitionModes[mode].model}</strong> · {recognitionModes[mode].hint}
@@ -503,7 +554,6 @@ function Tracks({ project }: { project: Project }) {
         <Button
           className="solid"
           onClick={() => {
-            stop()
             if (selectedMode) chooseRecognition(selectedMode, false)
             set({ track, language })
             void prepare()
@@ -773,6 +823,7 @@ function SearchCommands({ project }: { project: Project }) {
   const at = parseTime(q)
   const actions = [
     { label: "导入素材", icon: FolderOpen, key: "Ctrl O", run: () => dialog("import") },
+    { label: "批量识别", icon: ListVideo, key: "Ctrl Shift O", run: openBatch },
     { label: "新建文稿或粘贴字幕", icon: FilePlus2, key: "Ctrl N", run: () => dialog("new") },
     {
       label: "查找和替换字幕",
@@ -922,6 +973,7 @@ function Shortcuts() {
         ["查命令或跳转时间", "Ctrl K / G"],
         ["查找和替换", "Ctrl F"],
         ["新建、导入", "Ctrl N / O"],
+        ["批量识别", "Ctrl Shift O"],
         ["导出字幕", "Ctrl E"],
         ["缩放时间线", "Ctrl + 滚轮"],
         ["取消调整或编辑", "Esc"],
@@ -981,6 +1033,10 @@ export function Modals() {
           {modal === "import" && (
             <>
               <ImportZone small />
+              <Button className="outline batch-import" icon={ListVideo} onClick={openBatch}>
+                批量识别
+                <kbd>{shortcut("Ctrl Shift O")}</kbd>
+              </Button>
               <SampleCard compact />
               <p className="hint storage-note">
                 <HardDrive size={16} />
@@ -989,6 +1045,7 @@ export function Modals() {
             </>
           )}
           {modal === "new" && <Create />}
+          {modal === "batchTrack" && <BatchTracks />}
           {modal === "projects" && (
             <>
               <Recent items={recent} />

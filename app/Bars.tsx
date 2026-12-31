@@ -20,6 +20,7 @@ import {
   Languages,
   Layers3,
   ListChecks,
+  ListVideo,
   LoaderCircle,
   Lock,
   LockOpen,
@@ -54,17 +55,21 @@ import {
   X,
 } from "lucide-react"
 import { native, windows } from "./api"
+import { useBatch } from "./batch"
+import { BatchEntry } from "./Home"
 import { Button, Menu } from "./controls"
 import { captionModes, clock, cueIssue, type CaptionMode } from "./domain"
 import { player, useClock } from "./player"
 import {
   addCue,
+  chooseBatch,
   copyAll,
   dialog,
   editCue,
   get,
   home,
   merge,
+  openBatch,
   redo,
   selected,
   showTranslation,
@@ -89,7 +94,9 @@ function ClockText({ duration }: { duration: number }) {
 }
 
 export function TitleBar() {
-  const p = useStudio((s) => s.project)
+  const inBatch = useBatch((s) => s.visible)
+  const project = useStudio((s) => s.project)
+  const p = inBatch ? null : project
   const saving = useStudio((s) => s.saving)
   const job = useStudio((s) => s.job)
   const n = p?.cues.length ?? 0
@@ -110,11 +117,18 @@ export function TitleBar() {
           }
           items={[
             {
-              label: "导入素材",
+              label: inBatch ? "添加文件" : "导入素材",
               icon: FolderOpen,
               key: "Ctrl O",
               disabled: !!job,
-              action: () => dialog("import"),
+              action: () => (inBatch ? chooseBatch() : dialog("import")),
+            },
+            !inBatch && {
+              label: "批量识别",
+              icon: ListVideo,
+              key: "Ctrl Shift O",
+              disabled: !!job,
+              action: openBatch,
             },
             {
               label: "新建文稿",
@@ -153,6 +167,7 @@ export function TitleBar() {
             }
             items={[
               { label: "导入素材", icon: FolderOpen, action: () => dialog("import") },
+              { label: "批量识别", icon: ListVideo, action: openBatch },
               { label: "空白或粘贴文稿", icon: FilePlus2, action: () => dialog("new") },
             ]}
           />
@@ -166,6 +181,7 @@ export function TitleBar() {
               {saving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}
               {saving ? "保存中" : "已保存"}
             </span>
+            <BatchEntry compact />
             <Button icon={Search} title={shortcut("查命令或字幕  Ctrl+K")} onClick={() => dialog("search")} />
             <Button icon={History} title="全部项目" disabled={!!job} onClick={() => dialog("projects")} />
             <Button

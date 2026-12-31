@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
 import { windows } from "./api"
+import { batch } from "./batch"
 import { toggleSidebar } from "./Bars"
 import { isMac } from "./platform"
-import { dialog, fail, get, importNative, redo, undo } from "./studio"
+import { chooseBatch, dialog, fail, get, importNative, openBatch, redo, undo } from "./studio"
 import { toggleFind } from "./Transcript"
 
 function menuAction(action: string) {
@@ -17,10 +18,12 @@ function menuAction(action: string) {
   if (modal || loading || saving) return
   if (action === "shortcuts" || action === "models") return dialog(action)
   if (!job) {
+    if (batch().visible && (action === "open" || action === "batch")) return void chooseBatch()
+    if (action === "batch") return openBatch()
     if (action === "open") return void importNative()
     if (action === "new" || action === "projects") return dialog(action)
   }
-  if (!project) return
+  if (!project || batch().visible) return
   if (action === "export" || action === "search") dialog(action)
   if (action === "find") toggleFind()
   if (action === "sidebar") toggleSidebar()

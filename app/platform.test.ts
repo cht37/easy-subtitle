@@ -13,6 +13,12 @@ describe("platform shortcut hints", () => {
     expect(shortcut("重做  Ctrl+Y", true)).toBe("重做  ⇧⌘Z")
   })
 
+  it("shows the batch shortcut with the correct platform modifiers", () => {
+    expect(shortcut("Ctrl Shift O", false)).toBe("Ctrl Shift O")
+    expect(shortcut("Ctrl Shift O", true)).toBe("⇧⌘O")
+    expect(shortcut("Ctrl+Shift+O", true)).toBe("⇧⌘O")
+  })
+
   it("formats paired keys, pointer modifiers and text shortcuts", () => {
     expect(shortcut("Ctrl N / O", true)).toBe("⌘N / ⌘O")
     expect(shortcut("Ctrl + 滚轮", true)).toBe("⌘ + 滚轮")

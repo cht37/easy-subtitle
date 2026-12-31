@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { Check, CircleAlert, FolderOpen, LoaderCircle, X } from "lucide-react"
 import { api, native, windows } from "./api"
+import { batch, useBatch } from "./batch"
 import { Button, useResize } from "./controls"
 import { focusPreview, TitleBar, toggleSidebar, Tools } from "./Bars"
 import { Modals } from "./Dialogs"
@@ -14,15 +15,18 @@ import { isMac } from "./platform"
 import { listenToMac } from "./macos"
 import {
   addCue,
+  chooseBatch,
   dialog,
   editCue,
   fail,
   get,
   importNative,
   importWeb,
+  leaveBatch,
   merge,
   models,
   notify,
+  openBatch,
   redo,
   refresh,
   selected,
@@ -35,6 +39,10 @@ import { clamp } from "./domain"
 import "../assets/type.css"
 import "./style.css"
 import "./dialogs.css"
+import "./batch.css"
+const BatchWorkspace = lazy(async () => ({
+  default: (await import("./BatchWorkspace")).BatchWorkspace,
+}))
 const TranslationPanel = lazy(async () => ({
   default: (await import("./TranslationPanel")).TranslationPanel,
 }))
@@ -48,14 +56,29 @@ function keyboard(e: KeyboardEvent) {
   if (
     state.modal ||
     state.loading ||
-    target.closest("input,textarea,select,[contenteditable],[role=menu],[role=menuitem]")
+    target.closest(
+      "input:not(.batch-sidecar input),textarea,select,[contenteditable],[role=menu],[role=menuitem]",
+    )
   )
     return
   if (key === "enter" && target.closest("button") && target.matches(":focus-visible")) return
+  if (batch().visible) {
+    if (key === "escape") leaveBatch()
+    else if (mod && key === "o") void chooseBatch()
+    else if (mod && key === "n") dialog("new")
+    else if (key === "?") dialog("shortcuts")
+    else return
+    e.preventDefault()
+    return
+  }
   const cue = selected()
   const commands: Record<string, () => unknown> = mod
     ? {
-        o: () => !state.job && (isMac && native ? importNative() : dialog("import")),
+        o: () => {
+          if (state.job) return
+          if (e.shiftKey) return openBatch()
+          return isMac && native ? importNative() : dialog("import")
+        },
         n: () => !state.job && dialog("new"),
       }
     : { "?": () => dialog("shortcuts") }
@@ -182,6 +205,7 @@ function Notices() {
 
 function App() {
   const id = useStudio((s) => s.project?.info.id)
+  const inBatch = useBatch((s) => s.visible)
   const expanded = useStudio((s) => s.expanded)
   const [drop, highlight] = useState(false)
   const webFiles = useRef<HTMLInputElement>(null)
@@ -203,7 +227,7 @@ function App() {
   }, [])
   return (
     <div
-      className={"application" + (id ? " has-project" : "") + (isMac && native ? " macos" : "")}
+      className={"application" + (id && !inBatch ? " has-project" : "") + (isMac && native ? " macos" : "")}
       onDragOver={(e) => {
         if (!native) {
           e.preventDefault()
@@ -216,11 +240,22 @@ function App() {
       onDrop={(e) => {
         e.preventDefault()
         highlight(false)
-        if (!native) void importWeb(e.dataTransfer.files[0])
+        if (!native) {
+          if (inBatch) fail("批量识别本机文件需要桌面版，网页可使用内置样片。")
+          else void importWeb(e.dataTransfer.files[0])
+        }
       }}
     >
-      {(!expanded || !id) && <TitleBar />}
-      {id ? <Editor key={id} /> : <Home />}
+      {(!expanded || !id || inBatch) && <TitleBar />}
+      {inBatch ? (
+        <Suspense fallback={<div className="batch-main" />}>
+          <BatchWorkspace />
+        </Suspense>
+      ) : id ? (
+        <Editor key={id} />
+      ) : (
+        <Home />
+      )}
       <Modals />
       <Notices />
       {!native && (
@@ -239,7 +274,13 @@ function App() {
       {drop && (
         <div className="drop-shade">
           <FolderOpen size={44} />
-          <strong>松开以导入{native ? "素材" : "文稿"}</strong>
+          <strong>
+            {inBatch
+              ? native
+                ? "松开以加入识别队列"
+                : "批量识别请使用桌面版"
+              : "松开以导入" + (native ? "素材" : "文稿")}
+          </strong>
         </div>
       )}
     </div>

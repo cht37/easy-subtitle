@@ -83,7 +83,8 @@ def file_dialog(page, pid, path):
     """Enter a path into this test process's IFileOpenDialog / IFileSaveDialog."""
     for _ in range(120):
         for d in dialogs(pid):
-            inputs = [h for h in children(d, "Edit") if win32gui.GetDlgCtrlID(h) in (1148, 1001)]
+            # The folder-only variant uses edt1 (1152) for its path field.
+            inputs = [h for h in children(d, "Edit") if win32gui.GetDlgCtrlID(h) in (1148, 1001, 1152)]
             if inputs:
                 page.wait_for_timeout(180)
                 if isinstance(path, tuple):

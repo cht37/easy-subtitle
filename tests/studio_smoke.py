@@ -103,6 +103,24 @@ def check_layout():
     assert not bounds, (page.viewport_size, bounds)
 
 
+def batch_preview():
+    page.set_viewport_size(dict(width=960, height=600))
+    press("Control+Shift+o")
+    expect(ui(".batch-empty")).to_contain_text("预置文稿")
+    ui(".batch-empty .drop-target").click()
+    expect(ui(".batch-state.ready")).to_have_count(2)
+    expect(ui(".batch-start")).to_contain_text("打开预置文稿")
+    ui(".batch-start").click()
+    expect(ui(".batch-state.done")).to_have_count(2)
+    ui(".batch-row").last.get_by_role("button", name="打开").click()
+    expect(ui(".project-tab")).to_contain_text("冰岛南岸")
+    expect(ui(".cue-row").first).to_be_visible()
+    ui(".title-actions .batch-entry").click()
+    expect(ui(".batch-state.done")).to_have_count(2)
+    press("Escape")
+    expect(ui(".project-tab")).to_contain_text("冰岛南岸")
+
+
 def layout():
     for w, h in [(960, 600), (1024, 640), (1152, 720), (1280, 720), (1366, 768), (1440, 900), (1920, 1080)]:
         page.set_viewport_size(dict(width=w, height=h))
@@ -443,7 +461,8 @@ if __name__ == "__main__":
             if WEBKIT
             else pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
         )
-        for case in (layout, playback, scrolling, editing, script_conversion, translation, timing, delivery, documents):
+        for case in (layout, playback, scrolling, editing, script_conversion, translation, timing, delivery,
+                     documents, batch_preview):
             if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
                 run(browser, case)
         browser.close()

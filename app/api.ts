@@ -67,8 +67,19 @@ export function source(info: ProjectInfo) {
 export const windows = native ? getCurrentWindow() : null
 const browser = () => import("./browser")
 
+export type BatchPaths = { paths: string[]; folders: number; skipped: number }
+export type BatchInspection = { info: ProjectInfo; existing: ProjectInfo | null; count: number | null }
+export type BatchExport = { id: string; path: string | null; error: string | null }
+
 export const api = {
-  pick: () => invoke<string[]>("pick_files"),
+  pick: (batch = false) => invoke<string[]>("pick_files", { batch }),
+  batchPaths: (paths?: string[]) => invoke<BatchPaths | null>("batch_paths", { paths }),
+  inspect: (path: string, previous?: string, previousKey?: string) =>
+    invoke<BatchInspection>("inspect_batch_file", { path, previous, previousKey }),
+  releaseBatch: (ids: string[]) => invoke<void>("release_batch_files", { ids }),
+  batchProject: (id: string, previous?: string) => invoke<Project>("batch_project", { id, previous }),
+  exportBatch: (ids: string[], chooseFolder: boolean) =>
+    invoke<BatchExport[] | null>("export_batch", { ids, chooseFolder }),
   importFiles: (paths: string[]) => invoke<Project>("import_files", { paths }),
   models: (group: ModelGroup = "speech", preferFilm = false) =>
     invoke<ModelStatus>("model_status", { group, preferFilm }),

@@ -32,6 +32,7 @@ pub(super) fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let file = SubmenuBuilder::new(app, "文件")
         .item(&action("new", "新建文稿…", "Cmd+N")?)
         .item(&action("open", "导入素材…", "Cmd+O")?)
+        .item(&action("batch", "批量识别…", "Cmd+Shift+O")?)
         .text("studio-projects", "全部项目…")
         .separator()
         .item(&action("export", "导出字幕…", "Cmd+E")?)

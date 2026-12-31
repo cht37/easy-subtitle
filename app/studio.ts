@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { api, native } from "./api"
 import { isMac } from "./platform"
+import { addPaths, addSamples, batch, batchBusy, runQueue, setBatch, showQueue, summary } from "./batch"
 import {
   applyEdit,
   atTime,
@@ -32,6 +33,7 @@ export type DialogName =
   | "search"
   | "prepare"
   | "track"
+  | "batchTrack"
   | "delete"
   | "shortcuts"
   | "projects"
@@ -151,6 +153,10 @@ export function fail(error: unknown) {
 }
 export function dialog(modal: DialogName | null) {
   if (get().downloading || get().translationBusy) return
+  if (batchBusy(batch()) && (modal === "track" || modal === "translate" || modal === "models")) {
+    fail("批量识别正在使用模型，请先暂停队列或等待完成。")
+    return
+  }
   if (
     (modal === "export" || modal === "script") &&
     (!get().project?.cues.length || get().job || get().saving)
@@ -226,7 +232,7 @@ export async function models() {
 }
 
 export function chooseRecognition(mode: RecognitionMode, check = true) {
-  if (get().downloading || get().loading || get().job) return
+  if (get().downloading || get().loading || get().job || batchBusy(batch())) return
   chooseInstalled = false
   checking = undefined
   try {
@@ -275,6 +281,7 @@ function enter(project: Project) {
 }
 export function home() {
   if (!canSwitch()) return
+  setBatch({ visible: false })
   player.reset(0, [], 0, () => {})
   set({ project: null, selectedId: null, alert: "", toast: "", modal: null, draft: null })
   void refresh()
@@ -286,6 +293,14 @@ export async function openProject(promise: () => Promise<Project>, loading = "�
   set({ loading, alert: "" })
   try {
     const project = await promise()
+    if (
+      isActive(project.info.stage) ||
+      batch().rows.some((r) => r.projectId === project.info.id && r.status === "running")
+    ) {
+      fail("此影片正在批量识别，出稿后即可打开。")
+      return
+    }
+    setBatch({ visible: false })
     const current = get().project
     if (
       current?.info.id === project.info.id &&
@@ -309,11 +324,62 @@ export async function openProject(promise: () => Promise<Project>, loading = "�
 export const openSample = (film: Sample) => openProject(() => api.sample(film))
 export const reopen = (id: string) => openProject(() => api.load(id))
 
+export function openBatch() {
+  if (!canSwitch()) return
+  player.pause()
+  set({ modal: null, expanded: false, alert: "", toast: "", path: "" })
+  const current = get().project
+  if (current)
+    setBatch((s) => ({
+      rows: s.rows.map((row) =>
+        row.projectId === current.info.id && row.count !== current.cues.length
+          ? { ...row, count: current.cues.length }
+          : row,
+      ),
+    }))
+  showQueue(get().language)
+}
+
+export function leaveBatch() {
+  if (get().modal || get().loading) return
+  setBatch({ visible: false })
+  set({ alert: "" })
+  void refresh()
+}
+
+export async function chooseBatch(folder = false) {
+  if (!native) return addSamples()
+  try {
+    const paths = folder ? undefined : await api.pick(true)
+    if (!folder && !paths?.length) return
+    const files = await api.batchPaths(paths)
+    if (files) addPaths(files)
+  } catch (e) {
+    fail(e)
+  }
+}
+
 export async function importNative(paths?: string[]) {
   if (!native || !canSwitch()) return
   try {
     const files = paths ?? (await api.pick())
     if (!files.length) return
+    if (batch().visible && get().modal) return
+    if (batch().visible || files.length > 1 || paths || batchBusy(batch())) {
+      const selection = await api.batchPaths(files)
+      if (!selection) return
+      if (
+        batch().visible ||
+        selection.folders ||
+        selection.paths.length > 1 ||
+        (files.length > 2 && selection.paths.length) ||
+        (batchBusy(batch()) && files.length === 1 && selection.paths.length)
+      ) {
+        if (!batch().visible) openBatch()
+        if (batch().visible) addPaths(selection)
+        return
+      }
+    }
     const language = get().language
     const project = await openProject(() => api.importFiles(files), "正在检查影片和音轨")
     if (!project) return
@@ -343,7 +409,56 @@ export async function importWeb(file?: File) {
   })
 }
 
+export async function startBatch() {
+  if (!batch().visible || batchBusy(batch()) || !canSwitch()) return
+  const { ready, checking } = summary(batch().rows)
+  if (!ready || checking) return
+  set({ alert: "", modal: null })
+  if (native) {
+    setBatch({ phase: "checking" })
+    set({ loading: "正在检查本机模型" })
+    try {
+      const status = await models()
+      if (!status) return
+      if (status.missingBytes) {
+        dialog("prepare")
+        return
+      }
+    } catch (e) {
+      fail(e)
+      return
+    } finally {
+      setBatch({ phase: "idle" })
+      set({ loading: "" })
+    }
+  }
+  // An untouched cancelled project may be retried in place. Do not leave
+  // its old revision mounted in the editor while the queue replaces it.
+  const current = get().project
+  if (
+    current &&
+    !needsNewDraft(current) &&
+    batch().rows.some((r) => r.status === "ready" && r.projectId === current.info.id)
+  ) {
+    home()
+    setBatch({ visible: true })
+  }
+  await runQueue(get().recognitionMode, () => void refresh())
+  if (!batch().visible) {
+    const { completed, issues } = summary(batch().rows)
+    notify(
+      "批量识别" +
+        (batch().paused ? "已暂停" : "已结束") +
+        " · " +
+        completed +
+        " 份稿件" +
+        (issues ? " · " + issues + " 项需检查" : ""),
+    )
+  }
+}
+
 export async function prepare() {
+  if (batchBusy(batch())) return fail("请先暂停批量识别或等待完成。")
   const { project, track, language } = get()
   if (!project || track === null || !native || !canSwitch()) return
   set({ loading: "正在检查本机模型", alert: "" })
@@ -429,7 +544,7 @@ export async function download() {
     if (ok) {
       await models()
       set({ downloading: null, modal: null })
-      if (resume) await prepare()
+      if (resume) await (batch().visible ? startBatch() : prepare())
       else notify("模型已就绪，可以离线转写")
     }
   } catch (e) {

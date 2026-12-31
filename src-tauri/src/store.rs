@@ -214,11 +214,27 @@ impl Store {
         read_info(&*self.db()?, id)
     }
 
-    pub fn create(&self, info: ProjectInfo, cues: Vec<Cue>) -> Result<Project> {
-        validate(&cues, info.media.duration_ms)?;
+    pub fn cue_count(&self, id: &str) -> Result<i64> {
+        Ok(self
+            .db()?
+            .query_row("SELECT COUNT(*) FROM cues WHERE project=?1", [id], |row| {
+                row.get(0)
+            })?)
+    }
+
+    // Queue inspection and actual import must agree on duplicate identity.
+    // Only create() commits a project, and it checks again in the transaction.
+    fn matching_id(
+        db: &Connection,
+        info: &ProjectInfo,
+        media_only: bool,
+    ) -> Result<Option<String>> {
+        let Some(key) = &info.import_key else {
+            return Ok(None);
+        };
         // A legacy project has no source fingerprint. Never treat an input
         // last changed after that project's last save as the old recording.
-        let modified = if info.import_key.is_some() && cues.is_empty() {
+        let modified = if media_only {
             info.media
                 .path
                 .as_ref()
@@ -229,30 +245,37 @@ impl Store {
         } else {
             0
         };
-        let mut db = self.db()?;
-        let tx = db.transaction()?;
-        if let Some(key) = &info.import_key {
-            // Match the exact input set. A legacy video has no fingerprint,
-            // so require a matching path, duration and a media-only import.
-            let existing: Option<String> = tx.query_row(
+        Ok(db.query_row(
                 "SELECT id FROM projects WHERE json_extract(info,'$.importKey')=?1 OR
                  (?2 AND json_extract(info,'$.importKey') IS NULL AND updated>=?5 AND
                   json_extract(info,'$.media.path')=?3 AND json_extract(info,'$.media.durationMs')=?4 AND
                   (json_extract(info,'$.jobId') IS NOT NULL OR json_extract(info,'$.stage')='waiting'))
                  ORDER BY json_extract(info,'$.importKey') IS NOT NULL DESC,updated DESC,rowid DESC LIMIT 1",
                 params![
-                    key, cues.is_empty(),
+                    key, media_only,
                     info.media.path.as_ref().map(|p| p.to_string_lossy()),
                     i64::try_from(info.media.duration_ms)?, modified
                 ],
                 |r| r.get(0),
-            ).optional()?;
-            if let Some(id) = existing {
-                return Ok(Project {
-                    info: read_info(&tx, &id)?,
-                    cues: read_cues(&tx, &id)?,
-                });
-            }
+            ).optional()?)
+    }
+
+    pub fn imported_media(&self, info: &ProjectInfo) -> Result<Option<ProjectInfo>> {
+        let db = self.db()?;
+        Self::matching_id(&db, info, true)?
+            .map(|id| read_info(&db, &id))
+            .transpose()
+    }
+
+    pub fn create(&self, info: ProjectInfo, cues: Vec<Cue>) -> Result<Project> {
+        validate(&cues, info.media.duration_ms)?;
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        if let Some(id) = Self::matching_id(&tx, &info, cues.is_empty())? {
+            return Ok(Project {
+                info: read_info(&tx, &id)?,
+                cues: read_cues(&tx, &id)?,
+            });
         }
         save_info(&tx, &info)?;
         insert_cues(&tx, &info.id, &cues)?;

@@ -17,7 +17,7 @@ pub async fn audition(
 ) -> Response<PathBuf> {
     studio
         .preview_task(async {
-            let media = studio.store.info(&project_id)?.media;
+            let media = studio.preview_info(&project_id)?.media;
             let path = studio.preview.join(format!("listen-{}.wav", id()));
             studio
                 .engine
@@ -82,7 +82,7 @@ pub async fn thumbnail(
     studio
         .preview_task(async {
             let _permit = studio.thumbnails.acquire().await?;
-            let info = studio.store.info(&project_id)?;
+            let info = studio.preview_info(&project_id)?;
             let at = at_ms.min(info.media.duration_ms.saturating_sub(100));
             let path = studio.preview.join(format!("{}-{at}.jpg", info.id));
             if path.is_file() {

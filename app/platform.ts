@@ -10,6 +10,7 @@ export function shortcut(label: string, mac = isMac) {
   if (!mac) return label
   return label
     .replace("Ctrl + 滚轮", "⌘ + 滚轮")
+    .replace(/Ctrl[+ ]Shift[+ ]([A-Z])/g, "⇧⌘$1")
     .replace(/Ctrl[+ ]([A-Z])(?: \/ ([A-Z]))?/g, (_, first, second) => {
       const key = (letter: string) => (letter === "Y" ? "⇧⌘Z" : "⌘" + letter)
       return second ? key(first) + " / " + key(second) : key(first)
