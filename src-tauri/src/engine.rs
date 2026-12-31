@@ -19,6 +19,10 @@ const BYTES_PER_MS: usize = 32;
 // at its own 30-second decoding boundary.
 const WINDOW: u64 = 28_000;
 
+pub const LANGUAGES: [&str; 12] = [
+    "auto", "multi", "zh", "en", "ja", "ko", "fr", "de", "es", "it", "pt", "ru",
+];
+
 #[derive(Clone)]
 pub struct Engine {
     pub tools: Tools,
@@ -277,24 +281,7 @@ impl Engine {
         cancel: CancellationToken,
         mut publish: impl FnMut(Batch) -> Result<()>,
     ) -> Result<Stage> {
-        ensure!(
-            matches!(
-                language,
-                "auto"
-                    | "multi"
-                    | "zh"
-                    | "en"
-                    | "ja"
-                    | "ko"
-                    | "fr"
-                    | "de"
-                    | "es"
-                    | "it"
-                    | "pt"
-                    | "ru"
-            ),
-            "请选择支持的识别语种"
-        );
+        ensure!(LANGUAGES.contains(&language), "请选择支持的识别语种");
         media.check_track(track)?;
         let (dir, models) = self.models.job(mode)?;
         let mut session = mode

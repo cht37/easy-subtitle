@@ -34,6 +34,18 @@ MP4 中的 H.264 画面和 AAC 音轨可直接播放。遇到系统无法播放�
 
 要改用外接磁盘，请先关闭应用，备份并复制数据库、同名辅助文件和模型到新目录。将新目录的绝对路径写入默认工作区的 `workspace.txt`，保存为单行 UTF-8 文本。请使用完整的 `/Volumes/…` 路径。磁盘断开时应用会提示检查路径。调试时也可以给进程单独设置 `EZ_SUBTITLE_DATA_DIR`、`EZ_MODEL_DIR` 或 `EZ_TEMP_DIR`。
 
+### 从终端调用
+
+应用包内提供 [Agent CLI](CLI.md)，无需启动工作台。可先检查本机环境，再读取影片的音轨编号。
+
+```sh
+cli="/Applications/EZ Subtitle.app/Contents/MacOS/ez-subtitle-cli"
+"$cli" doctor
+"$cli" probe "/Volumes/素材/影片.mp4"
+```
+
+将应用移入「应用程序」后，运行 `"$cli" install-skill` 可[安装 Codex 技能](CLI.md#安装-agent-skill)。新会话中用 `$ez-subtitle` 调用，无需编辑 shell 配置。
+
 ## 从源码构建
 
 准备 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。以下命令均在仓库根目录运行。

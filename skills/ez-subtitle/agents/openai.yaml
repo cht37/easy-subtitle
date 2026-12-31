@@ -1,0 +1,4 @@
+interface:
+  display_name: "EZ Subtitle"
+  short_description: "用本机 CLI 转写音视频、翻译中日字幕、校验时间码并导出双语字幕"
+  default_prompt: "用 $ez-subtitle 为这段视频生成带时间码的 SRT 字幕，保留已有文件。"

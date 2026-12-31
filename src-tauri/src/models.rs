@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-struct Model {
+#[derive(Serialize)]
+pub struct Model {
     name: &'static str,
     url: &'static str,
     bytes: u64,
@@ -39,7 +40,8 @@ const HY_MT: Model = Model {
 };
 
 /// A speech consent must never trigger a translation download or vice versa.
-#[derive(Clone, Copy, Deserialize, Default)]
+#[cfg_attr(feature = "agent-cli", derive(clap::ValueEnum))]
+#[derive(Clone, Copy, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelGroup {
     #[default]
@@ -49,7 +51,7 @@ pub enum ModelGroup {
 }
 
 impl ModelGroup {
-    fn files(self) -> &'static [Model] {
+    pub fn files(self) -> &'static [Model] {
         match self {
             Self::Speech => &[SILERO, SMALL],
             Self::Film => &[SILERO, LARGE],
