@@ -88,6 +88,16 @@ fn current(db: &Connection, project: &str, job: &str) -> Result<ProjectInfo> {
 }
 
 impl Store {
+    /// Read a consistent desktop snapshot without initialization, migrations
+    /// or the recovery pass that would mark a running job as interrupted.
+    pub fn snapshot(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("无法只读打开本机项目数据库")?;
+        // The transaction ends when this short-lived connection is dropped.
+        db.execute_batch("BEGIN DEFERRED")?;
+        Ok(Self(Mutex::new(db)))
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path).context("打不开本机项目数据库")?;
         db.execute_batch("PRAGMA foreign_keys=ON;
@@ -214,12 +224,18 @@ impl Store {
         read_info(&*self.db()?, id)
     }
 
-    pub fn cue_count(&self, id: &str) -> Result<i64> {
-        Ok(self
-            .db()?
-            .query_row("SELECT COUNT(*) FROM cues WHERE project=?1", [id], |row| {
-                row.get(0)
-            })?)
+    /// Total, already translated, and eligible for translation. Queue inspection
+    /// needs only these counts, even when a project has thousands of cues.
+    pub fn cue_counts(&self, id: &str) -> Result<(i64, i64, i64)> {
+        Ok(self.db()?.query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE translated),
+                    COUNT(*) FILTER (WHERE NOT translated AND NOT locked)
+             FROM (SELECT trim(coalesce(json_extract(payload,'$.translation'),'')) <> '' AS translated,
+                          coalesce(json_extract(payload,'$.locked'),0) AS locked
+                   FROM cues WHERE project=?1)",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?)
     }
 
     // Queue inspection and actual import must agree on duplicate identity.

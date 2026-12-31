@@ -1,20 +1,26 @@
 """Windows batch workflow in disposable WebView2 profiles. No downloads or external media."""
 import argparse
-from contextlib import closing
 import json
-from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
+from pathlib import Path
 
-from playwright.sync_api import expect, sync_playwright
-from acceptance import ff, speak
 import desktop_smoke as app
+from acceptance import ff, speak, subtitles
+from playwright.sync_api import expect, sync_playwright
 
 
 def projects(work):
     with closing(sqlite3.connect(work / "data" / "studio.sqlite3")) as db:
         return [json.loads(row[0]) for row in db.execute("SELECT info FROM projects ORDER BY rowid")]
+
+
+def project_cues(work, project):
+    with closing(sqlite3.connect(work / "data" / "studio.sqlite3")) as db:
+        rows = db.execute("SELECT payload FROM cues WHERE project=? ORDER BY start_ms", (project["id"],))
+        return [json.loads(row[0]) for row in rows]
 
 
 def select_folder(page, pid, folder):
@@ -317,13 +323,191 @@ def verify_interruption(pw, work):
         print("PASS interrupted session, partial cues, saved language, Chinese speech and pause", flush=True)
 
 
+def verify_translation(pw, work):
+    """Use installed models only. Stop partway, relaunch without models, then fill only missing lines."""
+    first, second = work / "01 光影练习.mp4", work / "02 冰岛南岸.mp4"
+    shutil.copyfile(app.ROOT / "assets/color.mp4", first)
+    shutil.copyfile(app.ROOT / "assets/iceland.mp4", second)
+    output = work / "译文"
+    output.mkdir()
+
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        app.import_file(page, pid, (first, second))
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        expect(ui(".batch-translate input")).not_to_be_checked()
+        expect(ui(".batch-choice")).to_have_count(0)
+        page.set_viewport_size({"width": 960, "height": 600})
+        ui(".batch-translate input").focus()
+        page.keyboard.press("Space")
+        expect(ui(".batch-start")).to_contain_text("识别并翻译 · 2")
+        expect(ui(".batch-choice").last).to_contain_text("双语 · 译文在上")
+        page.get_by_role("button", name="目标语言").click()
+        page.get_by_role("menuitem", name="繁体中文（台湾）").click()
+        expect(page.get_by_role("button", name="目标语言")).to_be_focused()
+        ui(".batch-sidecar").click()
+        check_layout(page)
+        assert ui(".batch-options").evaluate("e => e.scrollHeight <= e.clientHeight + 1")
+        app.screenshot(page, "batch-translation-compact")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        ui(".batch-start").click()
+        progress = ui('[aria-label="本片翻译进度"]')
+        expect(progress).to_be_visible(timeout=90000)
+        expect(ui(".batch-translate input")).to_be_disabled()
+        page.wait_for_function(
+            """() => document.querySelector('[aria-label="本片翻译进度"]')?.value > 0""",
+            timeout=60000,
+        )
+        page.get_by_role("button", name="取消翻译").click()
+        expect(ui(".batch-state.incomplete")).to_have_count(1, timeout=30000)
+        expect(ui(".batch-fill")).to_contain_text("补译缺失字幕 · 1", timeout=150000)
+        expect(ui(".batch-filter").last).to_contain_text("1")
+        a, b = projects(work)
+        partial = project_cues(work, a)
+        assert 0 < sum(bool(c["translation"]) for c in partial) < len(partial)
+        assert not first.with_suffix(".srt").exists()
+        assert subtitles(second.with_suffix(".srt")) == [
+            (c["startMs"], c["endMs"], c["translation"] + "\n" + c["text"]) for c in project_cues(work, b)
+        ]
+        app.screenshot(page, "batch-translation-stopped")
+        print("PASS opt-in, compact settings, per-file cancellation and bilingual sidecar", flush=True)
+        # An interrupted translation is still a valid draft. Export the fully
+        # translated film and identify the missing cue on the other one.
+        incomplete = work / "部分完成"
+        incomplete.mkdir()
+        page.get_by_role("button", name="SRT 内容").click()
+        page.get_by_role("menuitem", name="仅译文").click()
+        page.get_by_role("button", name="批量导出 SRT").click()
+        app.file_dialog(page, pid, incomplete)
+        expect(ui(".notice")).to_contain_text("已导出 1 份 SRT，1 项未保存")
+        missing = next(i for i, cue in enumerate(partial, 1) if not cue["translation"])
+        expect(ui(".batch-row").first).to_contain_text(f"第 {missing} 句还没有译文")
+        assert not (incomplete / first.with_suffix(".srt").name).exists()
+        assert (incomplete / second.with_suffix(".srt").name).exists()
+        page.get_by_role("button", name="SRT 内容").click()
+        page.get_by_role("menuitem", name="双语 · 译文在上").click()
+        print("PASS partial export preserves complete files and identifies the first missing cue", flush=True)
+
+    with app.desktop(pw, work, missing=True) as (page, _):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-state.incomplete")).to_have_count(1)
+        expect(ui(".batch-choice").first).to_contain_text("繁体中文（台湾）")
+        ui(".batch-fill").click()
+        consent = ui(".dialog.modal-batchTranslation")
+        expect(consent).to_contain_text("Hy-MT2")
+        expect(consent).to_contain_text("1.06 GiB")
+        expect(consent).not_to_contain_text("Whisper")
+        page.get_by_role("button", name="暂不下载").click()
+        expect(ui(".batch-fill")).to_be_enabled()
+        ui(".batch-row").first.get_by_role("button", name="打开").click()
+        page.get_by_role("button", name="翻译", exact=True).click()
+        expect(ui(".mt-direction select")).to_have_value("tw")
+        assert not (work / "测试用户" / "模型").exists()
+        assert projects(work) == [a, b] and project_cues(work, a) == partial
+        print("PASS independent translation consent, no download, queue and originals preserved", flush=True)
+
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        ui(".batch-fill").click()
+        expect(ui('[aria-label="本片翻译进度"]')).to_be_visible(timeout=30000)
+        expect(ui(".batch-state.done")).to_have_count(2, timeout=150000)
+        expect(ui(".batch-fill")).to_have_count(0)
+        expect(ui(".batch-filter").last).to_contain_text("0")
+        updated, unchanged = projects(work)
+        assert updated["id"] == a["id"] and updated["jobId"] == a["jobId"]
+        assert unchanged == b
+        complete = project_cues(work, updated)
+        for old, new in zip(partial, complete, strict=True):
+            assert all(old[key] == new[key] for key in ("id", "text", "startMs", "endMs"))
+            assert new["translation"] and (not old["translation"] or new == old)
+        assert subtitles(first.with_suffix(".srt")) == [
+            (c["startMs"], c["endMs"], c["translation"] + "\n" + c["text"]) for c in complete
+        ]
+        page.get_by_role("button", name="SRT 内容").click()
+        page.get_by_role("menuitem", name="仅译文").click()
+        ui(".batch-controls .solid").click()
+        app.file_dialog(page, pid, output)
+        expect(ui(".notice")).to_contain_text("已导出 2 份 SRT")
+        assert subtitles(output / first.with_suffix(".srt").name) == [
+            (c["startMs"], c["endMs"], c["translation"]) for c in complete
+        ]
+        page.get_by_role("button", name="目标语言").click()
+        page.get_by_role("menuitem", name="日语").click()
+        ui(".batch-row").first.get_by_role("button", name="打开").click()
+        page.get_by_role("button", name="翻译", exact=True).click()
+        expect(ui(".mt-direction select")).to_have_value("tw")
+        expect(ui(".mt-heading b")).to_have_text(f"{len(complete)} / {len(complete)} 句")
+        print("PASS resume without speech, editor translations, unchanged timings and translation-only export",
+              flush=True)
+
+
+def verify_translation_close(pw, work):
+    first, second = work / "01 片头.mp4", work / "02 片尾.mp4"
+    for clip in (first, second):
+        shutil.copyfile(app.ROOT / "assets/color.mp4", clip)
+    with app.desktop(pw, work) as (page, pid):
+        app.import_file(page, pid, (first, second))
+        expect(page.locator(".batch-state.ready")).to_have_count(2)
+        page.locator(".batch-translate").click()
+        page.get_by_role("button", name="目标语言").click()
+        page.get_by_role("menuitem", name="繁体中文（香港）").click()
+        page.locator(".batch-start").click()
+        page.wait_for_function(
+            """() => document.querySelector('[aria-label="本片翻译进度"]')?.value >= 2""",
+            timeout=90000,
+        )
+        # Close via the actual window button during translation, before
+        # either OpenCC dictionary has been loaded by this fresh WebView.
+    (saved,) = projects(work)
+    cues = project_cues(work, saved)
+    assert 2 <= sum(bool(c["translation"]) for c in cues) < len(cues)
+    with app.desktop(pw, work) as (page, _):
+        page.locator(".home .batch-entry").click()
+        expect(page.locator(".batch-state.incomplete")).to_have_count(1)
+        expect(page.locator(".batch-state.ready")).to_have_count(1)
+        expect(page.locator(".batch-choice").first).to_contain_text("繁体中文（香港）")
+        assert projects(work) == [saved]
+        page.locator(".batch-row").first.get_by_role("button", name="打开").click()
+        page.get_by_role("button", name="翻译", exact=True).click()
+        expect(page.locator(".mt-direction select")).to_have_value("hk")
+        locked = next(i for i, cue in enumerate(cues) if not cue["translation"])
+        for _ in range(locked):
+            page.locator(".mt-panel [aria-label='下一句']").click()
+        page.locator(".editbar [title='锁定本句']").click()
+        expect(page.locator(".editbar [title='解锁本句']")).to_be_visible()
+        # Locking is itself an edit with a new cue version. Compare the
+        # complete saved payload before and after the fill operation.
+        protected = project_cues(work, saved)[locked]
+        assert protected["locked"] and not protected["translation"]
+        page.locator(".title-actions .batch-entry").click()
+        page.locator(".batch-fill").click()
+        expect(page.locator('[aria-label="本片翻译进度"]')).to_be_visible(timeout=30000)
+        expect(page.locator(".batch-fill")).to_have_count(0)
+        expect(page.locator(".batch-start")).to_be_enabled(timeout=150000)
+        expect(page.locator(".batch-state.ready")).to_have_count(1)
+        expect(page.locator(".batch-row").first).to_contain_text("1 句锁定未译")
+        expect(page.locator(".batch-fill")).to_have_count(0)
+        (filled,) = projects(work)
+        assert filled["jobId"] == saved["jobId"]
+        result = project_cues(work, filled)
+        assert result[locked] == protected
+        assert all(cue["translation"] for i, cue in enumerate(result) if i != locked)
+        print("PASS close and fill preserve translations and locks without starting the next file", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, help="Packaged executable, defaults to the custom-protocol debug build")
+    parser.add_argument("--translation", action="store_true", help="Also test with an installed Hy-MT2 model")
     args = parser.parse_args()
     if args.exe:
         app.EXE = args.exe.resolve(strict=True)
     with sync_playwright() as playwright:
-        for case in (verify_consent, verify_long_queue, verify_batch, verify_stop, verify_interruption):
+        cases = [verify_consent, verify_long_queue, verify_batch, verify_stop, verify_interruption]
+        if args.translation:
+            cases.extend((verify_translation, verify_translation_close))
+        for case in cases:
             with tempfile.TemporaryDirectory(prefix="ez-batch-", dir=app.PROOF) as root:
                 case(playwright, Path(root))

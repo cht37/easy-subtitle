@@ -121,6 +121,24 @@ def make_fixtures(work):
         work / "repeat.wav",
     )
     video(media / "重复.mp4", [work / "repeat.wav"])
+    # Damage the pause at 7.3 s. At 16 kHz and 1024 samples/frame a single
+    # packet is below the 1% limit, five exceed it despite playable speech.
+    for name, last in [("单帧损坏", 115), ("多帧损坏", 119)]:
+        ff(
+            "-i",
+            media / "重复.mp4",
+            "-c",
+            "copy",
+            "-bsf:a",
+            f"noise=amount='if(between(n,115,{last}),1,0)'",
+            media / f"{name}.mp4",
+        )
+    # Keep the MP4 index and valid speech, then cut off the end of the file.
+    # FFmpeg can return success even though the demuxer reports a partial file.
+    truncated = media / "读取中断.mp4"
+    ff("-i", media / "重复.mp4", "-c", "copy", "-movflags", "+faststart", truncated)
+    with truncated.open("r+b") as stream:
+        stream.truncate(truncated.stat().st_size * 2 // 3)
     video(media / "无音轨.mp4", [], 2)
     ff("-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "2", work / "quiet.wav")
     video(media / "静音.mp4", [work / "quiet.wav"], 2)
@@ -287,25 +305,32 @@ def check(work, media, use_player=False):
         ("两条音轨", 1, "bicycle"),
         ("两条音轨", 2, "天气"),
         ("重复", None, "library"),
+        ("单帧损坏", None, "library"),
     ]:
         target = work / f"{file} {track}.srt"
         args = ["--track", track] if track else []
         start = time.monotonic()
-        run(CLI, media / (file + ".mp4"), "--output", target, "--overwrite", *args)
+        result = run(CLI, media / (file + ".mp4"), "--output", target, "--overwrite", *args)
         lines = subtitles(target)
         print(f"{file} #{track} {time.monotonic() - start:.2f}s", lines, flush=True)
         text = "".join(row[2] for row in lines).lower().replace("氣", "气")
         assert expected in text and 2700 <= lines[0][0] <= 3800 and lines[-1][1] <= 14000
         if file == "coffee" and use_player:
             player_check(media / "coffee.mp4", target)
-        if file == "重复":
+        if file in ("重复", "单帧损坏"):
             assert text.count("library") == 2 and all(not a <= 8000 < b for a, b, _ in lines)
+            assert "Reading 00:00:14,000" in result.stderr, result.stderr
+            if file == "单帧损坏":
+                clean = subtitles(work / "重复 None.srt")
+                assert abs(clean[-1][0] - lines[-1][0]) <= 10, (clean, lines)
     for name, phrase in [
         ("无音轨", "没有音轨"),
         ("损坏", "不能读取"),
         ("静音", "未检测到"),
         ("测试音", "未检测到"),
         ("音轨损坏", "音轨解码失败"),
+        ("多帧损坏", "损坏的音频帧过多"),
+        ("读取中断", "未能完整读取影片"),
     ]:
         out = work / (name + ".srt")
         err = run(CLI, media / (name + ".mp4"), "--output", out, ok=False)

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="#参与开发">参与开发</a>　·　<a href="LICENSE">GPL-3.0</a>
+  <a href="#快速开始">快速开始</a>　·　<a href="docs/CLI.md">Agent CLI</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="#参与开发">参与开发</a>　·　<a href="LICENSE">GPL-3.0</a>
 </p>
 
 **EZ Subtitle** 是一款适用于 macOS 和 Windows 的本地字幕编辑器。拖入影片，用 Whisper 把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
@@ -53,6 +53,23 @@ npm.cmd run desktop
 
 ![Windows 工作台，文稿、画面、镜头和波形同步定位到第三句](docs/ez-studio-windows.png)
 
+### 用命令行和 Agent 处理字幕
+
+桌面构建包含 `ez-subtitle-cli`，可直接探测音轨、转写、翻译、校验、转换字幕，也能只读导出桌面稿件。Windows 在安装或便携目录中运行 `ez-subtitle-cli.exe`，Mac 在应用包的 `Contents/MacOS/` 中运行。无需打开工作台。
+
+Windows 安装完成时可勾选「将 CLI 添加到当前用户的 PATH」，然后在新终端运行 `ez-subtitle-cli install-skill`。未加入 PATH 时，在程序目录运行 `.\ez-subtitle-cli.exe install-skill`。Mac 使用 `"/Applications/EZ Subtitle.app/Contents/MacOS/ez-subtitle-cli" install-skill`。
+
+在新的 Codex 会话里试试 `$ez-subtitle 把访谈.mp4 转成 SRT，保留已有文件`。[Skill](skills/ez-subtitle/SKILL.md) 会按安装时记录的路径调用 CLI。其他 Agent 可[指定技能目录](docs/CLI.md#安装-agent-skill)。
+
+有 Rust 工具链时，在仓库根目录就能试读样片字幕。以下两条命令无需模型和音视频组件。
+
+```sh
+npm run --silent cli -- schema
+npm run --silent cli -- inspect assets/color.srt --first 1 --last 2
+```
+
+每次调用向 stdout 输出一个 JSON 对象。默认返回带毫秒时间码的字幕，指定 `-o` 才写文件。`--progress` 将逐行 JSON 进度发往 stderr。见 [CLI 调用手册](docs/CLI.md)中的转写、双语导出、stdin 和 Python 示例。
+
 ## 从原声到双语字幕
 
 1. **选音轨。** 拖入影片。单音轨自动开始，多音轨可先试听，选对白最清楚的一轨。已有字幕也可以直接导入。
@@ -64,9 +81,11 @@ npm.cmd run desktop
 
 拖入多个音视频文件或一个文件夹即可打开[批量识别](docs/STUDIO.md#批量识别)。也可以在 Mac 上按 ⇧⌘O，在 Windows 上按 Ctrl+Shift+O。可以统一选择识别模式，逐片指定原声语种、试听音轨。第一份稿件完成后就能打开校对，其余文件继续排队识别。
 
-每份稿件独立保存。可统一导出原文 SRT，或勾选「同时在原片旁保存 SRT」。遇到同名文件会自动编号，保留已有字幕。
+默认只识别原文。需要双语字幕时，在右侧勾选「识别后翻译字幕」，选好目标语言，再点「开始识别并翻译」。每个文件都保存为独立项目，原文和译文共用时间码。已有稿件可点「补译缺失字幕」，跳过已有译文和锁定句。
 
-<img src="docs/ez-studio-batch.png" alt="批量识别界面，左侧显示每部影片的进度和结果，右侧设置语种、识别模式和保存方式" width="100%">
+「SRT 内容」可选仅原文、仅译文或双语上下顺序。可以先校对再批量导出，也可以勾选「同时在原片旁保存 SRT」。重名时自动编号，保留已有字幕。
+
+<img src="docs/ez-studio-batch.png" alt="批量识别界面，左侧显示逐片翻译进度，右侧可选目标语言、SRT 内容和保存方式" width="100%">
 
 ### 识别模式怎么选
 
@@ -106,6 +125,7 @@ npm run desktop
 | --- | --- |
 | 前端类型检查与单元测试 | `npm run check` 和 `npm test` |
 | 准备本机运行组件 | `npm run runtime` |
+| 仅编译 Agent CLI | `npm run build:cli` |
 | Rust 测试（准备好运行组件后） | `cargo test --locked --manifest-path src-tauri/Cargo.toml --features cli` |
 | 生成 Mac 应用、DMG 和 SHA-256 校验文件 | `npm run release`，镜像位于 `release/` |
 | 生成 Windows NSIS 安装包 | `npm.cmd run package` |

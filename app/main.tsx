@@ -57,7 +57,7 @@ function keyboard(e: KeyboardEvent) {
     state.modal ||
     state.loading ||
     target.closest(
-      "input:not(.batch-sidecar input),textarea,select,[contenteditable],[role=menu],[role=menuitem]",
+      "input:not(.batch-check input),textarea,select,[contenteditable],[role=menu],[role=menuitem]",
     )
   )
     return

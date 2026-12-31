@@ -9,9 +9,11 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "test": "vitest run",
+    "cli": "node tools/cli.mjs",
+    "build:cli": "cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features agent-cli --bin ez-subtitle-cli",
     "runtime": "node tools/studio.mjs runtime",
     "desktop": "tauri dev",
-    "package": "tauri build",
+    "package": "tauri build --features agent-cli",
     "release": "node tools/studio.mjs release",
     "tauri": "tauri"
   },

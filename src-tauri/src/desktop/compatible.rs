@@ -97,6 +97,7 @@ pub(super) async fn compatible_preview(
     let task = Task {
         id: job_id.clone(),
         cancel: cancel.clone(),
+        ..Default::default()
     };
     if let Some((previous, _file)) = slot.0.lock().unwrap().replace((task, file)) {
         previous.cancel.cancel();
@@ -133,6 +134,7 @@ mod tests {
         let task = Task {
             id: "current".into(),
             cancel: cancel.clone(),
+            ..Default::default()
         };
         let slot = PreviewSlot(Mutex::new(Some((task, file))));
         slot.release("previous");

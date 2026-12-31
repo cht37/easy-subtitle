@@ -31,9 +31,12 @@ impl<E: Into<anyhow::Error>> From<E> for Message {
 }
 type Response<T> = Result<T, Message>;
 
+#[derive(Default)]
 struct Task {
     id: String,
     cancel: CancellationToken,
+    saving_translation: bool,
+    closing: bool,
 }
 
 struct Studio {
@@ -98,14 +101,16 @@ impl Studio {
         *guard = Some(Task {
             id: id.into(),
             cancel: cancel.clone(),
+            ..Default::default()
         });
         Ok(cancel)
     }
 
     fn stop(&self, id: Option<&str>) -> bool {
-        let guard = self.task.lock().unwrap();
-        if let Some(task) = guard.as_ref() {
+        let mut guard = self.task.lock().unwrap();
+        if let Some(task) = guard.as_mut() {
             if id.is_none_or(|wanted| task.id == wanted) {
+                task.closing |= id.is_none();
                 task.cancel.cancel();
                 return true;
             }
@@ -223,14 +228,21 @@ async fn transcribe(
     Ok(result?)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslationRequest {
+    target: Target,
+    only_id: Option<String>,
+    batch: bool,
+}
+
 #[tauri::command]
 async fn translate(
     studio: State<'_, Studio>,
     project_id: String,
     revision: u64,
     job_id: String,
-    target: Target,
-    only_id: Option<String>,
+    request: TranslationRequest,
     on_progress: Channel<Progress>,
 ) -> Response<Report> {
     uuid::Uuid::parse_str(&job_id)?;
@@ -244,14 +256,41 @@ async fn translate(
         );
         studio
             .engine
-            .translate(&project.cues, only_id.as_deref(), target, cancel, |event| {
-                let _ = on_progress.send(event);
-            })
+            .translate(
+                &project.cues,
+                request.only_id.as_deref(),
+                request.target,
+                cancel,
+                |event| {
+                    let _ = on_progress.send(event);
+                },
+            )
             .await
     }
     .await;
-    studio.task.lock().unwrap().take();
+    // A batch still has to localize Chinese variants and commit its partial
+    // report. Keep the window alive through that save on Close / Cmd+Q.
+    let mut task = studio.task.lock().unwrap();
+    if request.batch && result.is_ok() {
+        if let Some(current) = task.as_mut() {
+            current.saving_translation = true;
+        }
+    } else {
+        task.take();
+    }
     Ok(result?)
+}
+
+#[tauri::command]
+fn finish_batch_translation(studio: State<'_, Studio>, job_id: String) -> bool {
+    let mut task = studio.task.lock().unwrap();
+    if task
+        .as_ref()
+        .is_some_and(|t| t.saving_translation && t.id == job_id)
+    {
+        return task.take().is_some_and(|t| t.closing);
+    }
+    false
 }
 
 #[tauri::command]
@@ -361,6 +400,7 @@ pub fn run() {
             prepare_models,
             transcribe,
             translate,
+            finish_batch_translation,
             cancel_task,
             save_edit,
             list_projects,

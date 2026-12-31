@@ -32,6 +32,12 @@
     "targets": ["nsis"],
     "icon": ["../design/brand/EZ-Subtitle.ico"],
     "resources": { "runtime/": "runtime/" },
-    "windows": { "nsis": { "languages": ["SimpChinese", "English"], "installMode": "currentUser" } }
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese", "English"],
+        "installMode": "currentUser",
+        "installerHooks": "nsis/cli-path.nsh"
+      }
+    }
   }
 }

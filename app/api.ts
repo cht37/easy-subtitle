@@ -1,6 +1,7 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import type {
+  CaptionMode,
   Edit,
   ExportOptions,
   ModelGroup,
@@ -68,7 +69,13 @@ export const windows = native ? getCurrentWindow() : null
 const browser = () => import("./browser")
 
 export type BatchPaths = { paths: string[]; folders: number; skipped: number }
-export type BatchInspection = { info: ProjectInfo; existing: ProjectInfo | null; count: number | null }
+export type BatchInspection = {
+  info: ProjectInfo
+  existing: ProjectInfo | null
+  count: number | null
+  translated: number
+  missing: number
+}
 export type BatchExport = { id: string; path: string | null; error: string | null }
 
 export const api = {
@@ -77,9 +84,10 @@ export const api = {
   inspect: (path: string, previous?: string, previousKey?: string) =>
     invoke<BatchInspection>("inspect_batch_file", { path, previous, previousKey }),
   releaseBatch: (ids: string[]) => invoke<void>("release_batch_files", { ids }),
-  batchProject: (id: string, previous?: string) => invoke<Project>("batch_project", { id, previous }),
-  exportBatch: (ids: string[], chooseFolder: boolean) =>
-    invoke<BatchExport[] | null>("export_batch", { ids, chooseFolder }),
+  batchProject: (id: string, previous?: string, existingOnly = false) =>
+    invoke<Project>("batch_project", { id, previous, existingOnly }),
+  exportBatch: (ids: string[], chooseFolder: boolean, content: CaptionMode) =>
+    invoke<BatchExport[] | null>("export_batch", { ids, chooseFolder, content }),
   importFiles: (paths: string[]) => invoke<Project>("import_files", { paths }),
   models: (group: ModelGroup = "speech", preferFilm = false) =>
     invoke<ModelStatus>("model_status", { group, preferFilm }),
@@ -92,17 +100,18 @@ export const api = {
     jobId: string,
     request: TranslationRequest,
     progress: (p: TranslationProgress) => void,
+    batch = false,
   ) => {
     const onProgress = new Channel<TranslationProgress>(progress)
     return invoke<TranslationReport>("translate", {
       projectId: project.info.id,
       revision: project.info.revision,
       jobId,
-      onlyId: request.onlyId,
-      target: request.target === "ja" ? "ja" : "zh",
+      request: { onlyId: request.onlyId, target: request.target === "ja" ? "ja" : "zh", batch },
       onProgress,
     })
   },
+  finishBatchTranslation: (jobId: string) => invoke<boolean>("finish_batch_translation", { jobId }),
   start: (
     projectId: string,
     jobId: string,

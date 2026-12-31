@@ -28,6 +28,7 @@ pub struct AudioTrack {
 }
 
 /// Old drafts used the CPU small model and keep that provenance on reload.
+#[cfg_attr(feature = "agent-cli", derive(clap::ValueEnum))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum RecognitionMode {

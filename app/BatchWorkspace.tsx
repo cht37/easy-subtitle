@@ -18,6 +18,7 @@ import {
   FolderOpen,
   FolderPlus,
   Headphones,
+  Languages,
   ListVideo,
   LoaderCircle,
   Pause,
@@ -32,12 +33,15 @@ import {
 } from "lucide-react"
 import { native } from "./api"
 import {
+  canTranslate,
   configure,
   editRow,
   exportRows,
   filename,
   finished,
   moveFirst,
+  needsAttention,
+  processing,
   removeRows,
   requeue,
   retryable,
@@ -48,10 +52,11 @@ import {
   type BatchRow,
 } from "./batch"
 import { Button, Menu, Shot } from "./controls"
-import { clock, languages, recognitionModes, trackName } from "./domain"
+import { captionModes, clock, languages, recognitionModes, trackName } from "./domain"
 import { Language, Recognition } from "./Home"
 import { shortcut } from "./platform"
 import { chooseBatch, dialog, leaveBatch, notify, reopen, startBatch, useStudio } from "./studio"
+import { targets } from "./translation"
 
 const filters = {
   all: "全部",
@@ -178,6 +183,18 @@ function FileSettings({ row, language, locked }: { row: BatchRow; language: stri
 
 function FileStatus({ row, stopping }: { row: BatchRow; stopping: boolean }) {
   const { status, count, processed, info } = row
+  if (status === "translating") {
+    const { done, total } = row.translation!
+    return (
+      <div className="batch-state working">
+        <span>
+          <Languages size={15} />
+          {stopping ? "正在停止" : "翻译中 " + Math.floor((100 * done) / (total || 1)) + "%"}
+        </span>
+        <progress value={done} max={total || 1} aria-label="本片翻译进度" />
+      </div>
+    )
+  }
   if (status === "running") {
     const progress = Math.min(99, Math.floor((100 * (processed ?? 0)) / (info?.media.durationMs || 1)))
     return (
@@ -200,21 +217,29 @@ function FileStatus({ row, stopping }: { row: BatchRow; stopping: boolean }) {
   }
   const [Icon, text] = {
     ready: [CircleDashed, "等待中"],
+    queuedTranslation: [CircleDashed, "等待补译"],
     checking: [LoaderCircle, "检查中"],
     writing: [LoaderCircle, "保存中"],
     failed: [CircleAlert, "失败"],
     silent: [CircleAlert, "无人声"],
     cancelled: [CircleSlash, "已取消"],
     existing: [CheckCircle2, "已有稿件"],
-    done: [CheckCircle2, "已出稿"],
+    done: row.translationError
+      ? [CircleAlert, "待补译"]
+      : [CheckCircle2, row.translated ? (row.translated === count ? "已翻译" : "部分已译") : "已出稿"],
   }[status] as [typeof CircleAlert, string]
   return (
-    <div className={"batch-state " + status}>
+    <div className={"batch-state " + status + (finished(row) && row.translationError ? " incomplete" : "")}>
       <span>
         <Icon size={15} className={Icon === LoaderCircle ? "spin" : ""} />
         {text}
       </span>
-      {!!count && <small>{count} 句</small>}
+      {!!count && (
+        <small>
+          {row.translated && row.translated < count ? row.translated + "/" : ""}
+          {count} 句
+        </small>
+      )}
     </div>
   )
 }
@@ -225,21 +250,43 @@ const FileRow = memo(function FileRow({
   locked,
   first,
   stopping,
+  saving,
+  exportKind,
+  translationEnabled,
 }: {
   row: BatchRow
   language: string
   locked: boolean
   first: boolean
   stopping: boolean
+  saving: boolean
+  exportKind: string
+  translationEnabled: boolean
 }) {
   const { id, info, status } = row
   const name = filename(row.path)
-  const active = status === "running" || status === "writing"
+  const active = processing(row)
+  // The translator skips locked cues. Explain why a partial draft can be
+  // finished even when there are no more lines eligible for a fill.
+  const lockedUntranslated =
+    translationEnabled && finished(row) && row.count && row.missing !== undefined
+      ? row.count - (row.translated ?? 0) - row.missing
+      : 0
   const previous = row.previous?.status
-  const hasSaved = previous === "existing" || previous === "done" || previous === "writing"
+  const hasSaved =
+    previous === "existing" ||
+    previous === "done" ||
+    previous === "writing" ||
+    previous === "translating" ||
+    previous === "queuedTranslation"
   const open = () => row.projectId && void reopen(row.projectId)
   const remove = () => removeRows((r) => r.id === id)
-  const error = row.exportError ? "字幕保存失败 · " + row.exportError : row.error
+  const error =
+    active || status === "queuedTranslation"
+      ? undefined
+      : row.exportError
+        ? "字幕保存失败 · " + row.exportError
+        : row.translationError || row.error
   return (
     <div className={"batch-row" + (active ? " current" : "")} data-status={status}>
       {info ? (
@@ -260,8 +307,20 @@ const FileRow = memo(function FileRow({
           {name}
         </strong>
         <div className={"file-detail" + (error ? " problem" : "")} title={error || row.output || row.path}>
-          {error ? (
-            <span className="truncate">{error.split(" · ")[0]}</span>
+          {status === "translating" ? (
+            <span className="truncate">
+              {saving ? "正在保存译文" : "译为" + targets[row.translation!.target]} · {row.translation!.done}{" "}
+              / {row.translation!.total} 句
+            </span>
+          ) : status === "queuedTranslation" ? (
+            "保留原文和已有译文"
+          ) : error ? (
+            <span className="truncate">
+              {row.exportError ? error : error.split(" · ")[0]}
+              {!row.exportError &&
+                row.translationError &&
+                (row.translated ? " · 已保留 " + row.translated + " 句译文" : " · 已保留原文")}
+            </span>
           ) : status === "ready" ? (
             <FileSettings row={row} language={language} locked={locked} />
           ) : status === "checking" ? (
@@ -269,6 +328,11 @@ const FileRow = memo(function FileRow({
           ) : status === "running" ? (
             <span className="truncate">
               {clock(row.processed ?? 0, 0)} / {clock(info?.media.durationMs ?? 0, 0)} · {row.count ?? 0} 句
+            </span>
+          ) : lockedUntranslated > 0 ? (
+            <span className="truncate">
+              {lockedUntranslated} 句锁定未译 ·{" "}
+              {row.output ? "已保存 " + filename(row.output) : "打开稿件可解锁"}
             </span>
           ) : row.output ? (
             <span className="truncate">已保存 {filename(row.output)}</span>
@@ -291,13 +355,13 @@ const FileRow = memo(function FileRow({
       </div>
       <FileStatus row={row} stopping={stopping} />
       <div className="batch-row-actions">
-        {status === "running" ? (
+        {status === "running" || status === "translating" ? (
           <Button
             icon={Square}
             size={13}
-            label={"取消识别 " + name}
-            title="取消此项，继续下一项"
-            disabled={stopping}
+            label={(status === "translating" ? "取消翻译 " : "取消识别 ") + name}
+            title={status === "translating" ? "保留已译句子，继续下一项" : "取消此项，继续下一项"}
+            disabled={stopping || saving}
             onClick={() => void stopBatch(false)}
           >
             取消
@@ -354,7 +418,11 @@ const FileRow = memo(function FileRow({
                   action: () => requeue([row], true),
                 },
               native &&
-                finished(row) && { label: "导出原文 SRT", icon: Upload, action: () => void saveFiles([row]) },
+                finished(row) && {
+                  label: "导出" + exportKind + " SRT",
+                  icon: Upload,
+                  action: () => void saveFiles([row]),
+                },
               { label: "移出队列", icon: X, action: remove },
             ]}
           />
@@ -364,8 +432,47 @@ const FileRow = memo(function FileRow({
   )
 })
 
+function BatchChoice<T extends string>({
+  label,
+  value,
+  options,
+  busy,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: Record<T, string>
+  busy: boolean
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="batch-option batch-choice">
+      <span>{label}</span>
+      {busy ? (
+        <strong>{options[value]}</strong>
+      ) : (
+        <Menu
+          align="end"
+          restoreFocus
+          trigger={
+            <Button title={label} label={label + " · " + options[value]}>
+              {options[value]}
+              <ChevronDown size={13} />
+            </Button>
+          }
+          items={(Object.keys(options) as T[]).map((key) => ({
+            label: options[key],
+            checked: value === key,
+            action: () => onChange(key),
+          }))}
+        />
+      )}
+    </div>
+  )
+}
+
 function Inspector() {
-  const { rows, phase, language, sidecars, exporting, paused } = useBatch()
+  const { rows, phase, language, sidecars, target, content, exporting, paused } = useBatch()
   const { ready, checking, completed, current, issues } = summary(rows)
   const mode = useStudio((s) => s.recognitionMode)
   const models = useStudio((s) => s.models)
@@ -374,13 +481,18 @@ function Inspector() {
   const retry = rows.filter(retryable)
   const canRetry = !active && !checking && !ready && retry.length > 0
   const canExport = !active && !checking && !ready && completed > 0 && native
+  const fill = !active && !checking && target ? rows.filter(canTranslate).length : 0
+  const hasTranslations = rows.some((r) => finished(r) && r.translated)
+  const showContent = target || hasTranslations || content !== "source"
+  const incomplete = rows.some((r) => finished(r) && (r.count ?? 0) > (r.translated ?? 0))
   const demo = !native && !ready && !active ? rows.find(finished) : undefined
   const [confirmStop, confirm] = useConfirmation()
   useEffect(() => {
     if (!active) confirm(false)
   }, [active])
   const profile = recognitionModes[mode]
-  const readyLabel = !native ? "打开预置文稿" : paused ? "继续识别" : "开始识别"
+  const defaultTarget = language === "zh" ? "ja" : "zh"
+  const readyLabel = !native ? "打开预置文稿" : (paused ? "继续识别" : "开始识别") + (target ? "并翻译" : "")
   return (
     <aside className="batch-inspector" aria-label="批量识别设置">
       <div className="batch-options">
@@ -421,14 +533,44 @@ function Inspector() {
             </Button>
           </>
         )}
-        <h2>识别完成后</h2>
+        <h2>字幕与保存</h2>
         <div className="batch-save">
           <CheckCircle2 size={16} />
-          每个文件单独保存为项目
+          {target ? "每个项目保留原文和译文" : "每个文件单独保存为项目"}
         </div>
         {native ? (
           <>
-            <label className="batch-sidecar">
+            <label className="batch-check batch-translate">
+              <input
+                type="checkbox"
+                checked={!!target}
+                disabled={busy}
+                onChange={(e) => configure({ target: e.target.checked ? defaultTarget : undefined })}
+              />
+              <span>
+                <Check size={12} />
+              </span>
+              识别后翻译字幕
+            </label>
+            {target && (
+              <BatchChoice
+                label="目标语言"
+                value={target}
+                options={targets}
+                busy={busy}
+                onChange={(target) => configure({ target })}
+              />
+            )}
+            {showContent && (
+              <BatchChoice
+                label="SRT 内容"
+                value={content}
+                options={captionModes}
+                busy={busy}
+                onChange={(content) => configure({ content })}
+              />
+            )}
+            <label className="batch-check batch-sidecar">
               <input
                 type="checkbox"
                 checked={sidecars}
@@ -441,13 +583,17 @@ function Inspector() {
               同时在原片旁保存 SRT
             </label>
             <p>
-              {sidecars
-                ? "仅导出本次识别的原文。重名时自动编号，保留已有字幕。"
-                : "可先打开项目校对，再统一导出字幕。"}
+              {content === "translation"
+                ? "缺译的文件不会导出。"
+                : content !== "source" && incomplete
+                  ? "缺译的句子只显示原文。"
+                  : sidecars
+                    ? "重名时自动编号，保留已有字幕。"
+                    : "可先校对，再统一导出字幕。"}
             </p>
           </>
         ) : (
-          <p>此处仅演示队列和校对流程。自动识别与批量导出请使用桌面版。</p>
+          <p>此处仅演示队列和校对流程。自动识别、翻译和批量导出请使用桌面版。</p>
         )}
       </div>
       <div className="batch-controls">
@@ -455,7 +601,11 @@ function Inspector() {
           <>
             {confirmStop ? (
               <>
-                <p>停止当前识别？已生成的字幕和等待中的文件都会保留。</p>
+                <p>
+                  {target
+                    ? "停止当前批次？将保留原文、已译句子和等待中的文件。"
+                    : "停止当前识别？已生成的字幕和等待中的文件都会保留。"}
+                </p>
                 <div className="batch-stop">
                   <Button className="outline" onClick={() => confirm(false)}>
                     继续处理
@@ -467,7 +617,7 @@ function Inspector() {
                       void stopBatch(true)
                     }}
                   >
-                    停止识别
+                    {target ? "确认停止" : "停止识别"}
                   </Button>
                 </div>
               </>
@@ -492,15 +642,6 @@ function Inspector() {
               </>
             )}
           </>
-        ) : canExport ? (
-          <Button
-            icon={Upload}
-            className="solid"
-            disabled={busy}
-            onClick={() => void saveFiles(rows.filter(finished))}
-          >
-            {exporting ? "正在导出" : "批量导出 SRT · " + completed}
-          </Button>
         ) : demo ? (
           <Button
             icon={PenLine}
@@ -509,7 +650,7 @@ function Inspector() {
           >
             打开第一份稿件
           </Button>
-        ) : canRetry ? null : (
+        ) : canRetry || canExport ? null : (
           <Button
             icon={phase === "checking" || checking ? LoaderCircle : Play}
             className={"solid batch-start" + (checking || phase === "checking" ? " waiting" : "")}
@@ -523,8 +664,29 @@ function Inspector() {
                 : readyLabel + (ready ? " · " + ready : "")}
           </Button>
         )}
-        {!active && !!issues && !!ready && <small>仅处理等待中的文件</small>}
-        {canExport && !canRetry && <small>选择一个文件夹，重名时自动编号</small>}
+        {!!fill && (
+          <Button
+            icon={Languages}
+            className={(ready ? "outline" : "solid") + " batch-fill"}
+            disabled={busy}
+            onClick={() => void startBatch(true)}
+          >
+            {phase === "checking" && !ready ? "正在检查模型" : "补译缺失字幕 · " + fill + " 份"}
+          </Button>
+        )}
+        {canExport && (
+          <Button
+            icon={Upload}
+            className={fill ? "outline" : "solid"}
+            disabled={busy}
+            onClick={() => void saveFiles(rows.filter(finished))}
+          >
+            {exporting ? "正在导出" : "批量导出 SRT · " + completed}
+          </Button>
+        )}
+        {!active && !fill && !!ready && (!!issues || !!completed) && <small>仅处理等待中的文件</small>}
+        {!!fill && <small>只补译已出稿项目，跳过锁定句和已有译文</small>}
+        {canExport && !canRetry && !fill && <small>选择一个文件夹，重名时自动编号</small>}
         {canRetry && (
           <Button
             icon={RotateCcw}
@@ -545,7 +707,8 @@ function Inspector() {
 let position: { filter: Filter; offset: number } = { filter: "all", offset: 0 }
 
 export function BatchWorkspace() {
-  const { rows, phase, language, paused, job, notice, exporting } = useBatch()
+  const { rows, phase, language, paused, job, notice, exporting, content, target } = useBatch()
+  const exportKind = content === "source" ? "原文" : content === "translation" ? "译文" : "双语"
   const returnTo = useStudio((s) => (s.project ? "返回编辑器" : "返回首页"))
   const { duration, checking, completed, ready, issues, progress, current } = summary(rows)
   const [filter, changeFilter] = useState<Filter>(rows.length ? position.filter : "all")
@@ -581,7 +744,7 @@ export function BatchWorkspace() {
     (row) =>
       selected === "all" ||
       (selected === "done" && finished(row)) ||
-      (selected === "issues" && (retryable(row) || row.exportError)) ||
+      (selected === "issues" && needsAttention(row)) ||
       (selected === "pending" && !finished(row) && !retryable(row)),
   )
   // Only request thumbnails for the viewport and a small look-ahead.
@@ -741,6 +904,9 @@ export function BatchWorkspace() {
                           locked={locked}
                           first={row.id === first?.id}
                           stopping={!!job?.cancelling && job.row === row.id}
+                          saving={row.status === "translating" && !job}
+                          exportKind={exportKind}
+                          translationEnabled={!!target}
                         />
                       </li>
                     )
@@ -774,7 +940,7 @@ export function BatchWorkspace() {
                   {native && !!completed && !done && !locked && (
                     <Button
                       icon={Upload}
-                      title="选择文件夹导出已完成的原文 SRT"
+                      title={"选择文件夹导出已完成的" + exportKind + " SRT"}
                       onClick={() => void saveFiles(rows.filter(finished))}
                     >
                       导出已完成项

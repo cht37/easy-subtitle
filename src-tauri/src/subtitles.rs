@@ -123,6 +123,7 @@ pub fn parse(input: &str) -> Result<Vec<Cue>> {
     Ok(cues)
 }
 
+#[cfg_attr(feature = "agent-cli", derive(clap::ValueEnum))]
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
@@ -144,6 +145,7 @@ impl Format {
     }
 }
 
+#[cfg_attr(feature = "agent-cli", derive(clap::ValueEnum))]
 #[derive(Debug, Default, Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub enum Content {
@@ -164,6 +166,19 @@ pub struct ExportOptions {
     pub content: Content,
 }
 
+impl ExportOptions {
+    pub fn range(&self, count: usize) -> Result<std::ops::Range<usize>> {
+        ensure!(count > 0, "没有可以导出的字幕");
+        let first = self.first.unwrap_or(1);
+        let last = self.last.unwrap_or(count);
+        ensure!(
+            first > 0 && first <= last && last <= count,
+            "请选择有效的字幕范围"
+        );
+        Ok(first - 1..last)
+    }
+}
+
 fn ass_time(ms: u64) -> String {
     let cs = ms / 10;
     format!(
@@ -176,15 +191,10 @@ fn ass_time(ms: u64) -> String {
 }
 
 pub fn render(cues: &[Cue], duration_ms: u64, options: &ExportOptions) -> Result<String> {
-    ensure!(!cues.is_empty(), "没有可以导出的字幕");
+    let range = options.range(cues.len())?;
     validate(cues, duration_ms)?;
-    let first = options.first.unwrap_or(1);
-    let last = options.last.unwrap_or(cues.len());
-    ensure!(
-        first > 0 && first <= last && last <= cues.len(),
-        "请选择有效的字幕范围"
-    );
-    let selected = &cues[first - 1..last];
+    let first = range.start + 1;
+    let selected = &cues[range];
     let offset = if options.zero_start {
         selected[0].start_ms
     } else {

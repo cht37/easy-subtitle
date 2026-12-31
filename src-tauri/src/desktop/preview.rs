@@ -1,10 +1,10 @@
 use super::{Response, Studio};
-use anyhow::{anyhow, Context};
+use anyhow::anyhow;
 use ez_subtitle::{
     domain::id,
     media::{run, seconds},
 };
-use std::{path::PathBuf, process::Stdio};
+use std::path::PathBuf;
 use tauri::State;
 use tokio::io::AsyncReadExt;
 
@@ -125,21 +125,13 @@ pub async fn waveform(
     studio
         .preview_task(async {
             let info = studio.store.info(&project_id)?;
-            let mut child = studio
-                .engine
-                .tools
-                .decode(&info.media, track)?
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .context("无法生成波形")?;
-            let mut stdout = child.stdout.take().unwrap();
+            let mut decoder = studio.engine.tools.decode(&info.media, track)?;
             let mut bytes = vec![0u8; 64_000];
             let mut result = vec![];
             loop {
                 let mut n = 0;
                 while n < bytes.len() {
-                    let read = stdout.read(&mut bytes[n..]).await?;
+                    let read = decoder.pcm.read(&mut bytes[n..]).await?;
                     if read == 0 {
                         break;
                     }
@@ -159,9 +151,7 @@ pub async fn waveform(
                     break;
                 }
             }
-            if !child.wait().await?.success() {
-                return Err(anyhow!("无法解码音轨波形").into());
-            }
+            decoder.finish().await?;
             Ok(tauri::ipc::Response::new(result))
         })
         .await

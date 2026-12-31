@@ -3,6 +3,13 @@ EZ Subtitle 0.3.0 · Windows x64 本地试用版
 将整个压缩包解压到本地目录。保留 runtime 文件夹，双击 EZ Subtitle.exe。
 需要 Microsoft Edge WebView2 Runtime。安装版和免安装版共享当前 Windows 账户下的本机项目和模型。
 
+脚本和 Agent 可在本目录运行 .\ez-subtitle-cli.exe --help，无需启动图形界面。
+运行 .\ez-subtitle-cli.exe install-skill 安装 Codex 技能，在新会话中用 $ez-subtitle 调用。
+安装版的完成页可选「将 CLI 添加到当前用户的 PATH」，勾选后可在新终端运行 ez-subtitle-cli schema。
+使用 schema 读取命令参数，doctor 检查模型和组件，probe "影片.mp4" 查看音轨。
+运行 .\ez-subtitle-cli.exe transcribe "影片.mp4" --language auto -o "影片.srt" 生成字幕。
+结果为 UTF-8 JSON。省略 -o 时直接返回字幕内容。默认不覆盖文件，不自动下载模型。
+
 拖入影片即可从原声生成字幕。首选带 AAC 音轨的 H.264 MP4。
 在导入前选择识别模式。有多条音轨时，可以先试听，选择以对白为主的原声音轨。
 轻声、背景噪声或多人对白推荐「影片精识」和 Whisper large-v3。已有 small 可以选「对白增强」。
@@ -19,6 +26,9 @@ EZ Subtitle 0.3.0 · Windows x64 本地试用版
 批量翻译会跳过已有译文和锁定句。也可导入 SRT 或 VTT 译文，点「重新翻译」仅替换当前句。
 按 Ctrl+Z 可撤销本轮翻译。画面下方的字幕菜单可切换原文、译文和双语上下顺序。
 按 Ctrl+E 导出 UTF-8 SRT。本地影片默认另存到原片所在文件夹，可改选位置。已有文件需要确认才会覆盖。
+
+按 Ctrl+Shift+O 进入批量识别。默认只识别原文。勾选「识别后翻译字幕」，选好目标语言和 SRT 内容，再点「开始识别并翻译」。
+可在原片旁自动保存 SRT，或统一导出到文件夹。重名时自动编号。已出稿的项目可点「补译缺失字幕」，保留已有译文和锁定句。
 
 默认工作区为 %LOCALAPPDATA%\com.ezsubtitle.studio。若该目录存在 workspace.txt，应用会读取其中的工作区绝对路径。
 要换盘，请先关闭程序，备份并复制已有项目和模型到新文件夹，再将新文件夹的完整路径单独写入 workspace.txt（UTF-8）。
