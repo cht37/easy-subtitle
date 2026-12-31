@@ -10,19 +10,29 @@ import {
   FolderOpen,
   HardDrive,
   ListMusic,
+  ListVideo,
   Play,
   Plus,
   Trash2,
   X,
 } from "lucide-react"
 import { api, native, samples } from "./api"
+import { batchBusy, removeRows, summary, useBatch } from "./batch"
 import { Button, Menu, Shot } from "./controls"
-import { clock, languages, recognitionModes, type ProjectInfo, type RecentProject, type RecognitionMode } from "./domain"
+import {
+  clock,
+  languages,
+  recognitionModes,
+  type ProjectInfo,
+  type RecentProject,
+  type RecognitionMode,
+} from "./domain"
 import {
   chooseRecognition,
   dialog,
   fail,
   importNative,
+  openBatch,
   openSample,
   refresh,
   reopen,
@@ -64,12 +74,13 @@ export function Recognition({
 }) {
   const stored = useStudio((s) => s.recognitionMode)
   const busy = useStudio((s) => !!(s.downloading || s.job || s.loading))
+  const queued = useBatch(batchBusy)
   const mode = value ?? stored
   return (
     <Menu
       align="end"
       trigger={
-        <Button title="识别模式" className="recognition" disabled={busy}>
+        <Button title="识别模式" className="recognition" disabled={busy || queued}>
           {recognitionModes[mode].label}
           <ChevronDown size={13} />
         </Button>
@@ -179,9 +190,11 @@ export function Recent({ items }: { items: RecentProject[] }) {
   const [expanded, expand] = useState("")
   const current = useStudio((s) => s.project?.info.id)
   const pending = useStudio((s) => s.job)
+  const queued = useBatch(batchBusy)
   async function confirm(id: string) {
     try {
       await api.remove(id)
+      removeRows((r) => r.projectId === id)
       if (current === id) set({ project: null, modal: null })
       remove("")
       await refresh()
@@ -245,7 +258,7 @@ export function Recent({ items }: { items: RecentProject[] }) {
                 icon={Trash2}
                 label={"移除 " + p.name}
                 className="remove-item"
-                disabled={!!pending}
+                disabled={!!pending || queued}
                 onClick={() => remove(p.id)}
               />
             )}
@@ -267,7 +280,9 @@ export function ImportZone({ small = false }: { small?: boolean }) {
           <Plus className="folder-plus" size={14} strokeWidth={2.5} />
         </div>
         <strong>{native ? "拖入影片，自动生成字幕" : "打开字幕文稿"}</strong>
-        <span>{native ? "也可同时导入同名字幕，直接校对" : "SRT、VTT 或 TXT · 自动转写请使用桌面版"}</span>
+        <span>
+          {native ? "多部影片进入批量识别，单片可搭配同名字幕" : "SRT、VTT 或 TXT · 自动转写请使用桌面版"}
+        </span>
         {!small && (
           <span className="pick-button">
             <ArrowUpFromLine size={15} />
@@ -302,6 +317,31 @@ export function SampleCard({ compact = false }: { compact?: boolean }) {
   )
 }
 
+export function BatchEntry({ compact = false }: { compact?: boolean }) {
+  const rows = useBatch((s) => s.rows)
+  const busy = useBatch(batchBusy)
+  const single = useStudio((s) => !!s.job)
+  if (compact && !rows.length) return null
+  return (
+    <Button
+      icon={ListVideo}
+      className={"batch-entry" + (busy ? " active" : "")}
+      disabled={single}
+      onClick={openBatch}
+      title="批量识别"
+      aria-keyshortcuts="Control+Shift+O"
+    >
+      <span>批量识别</span>
+      {rows.length > 0 && (
+        <b>
+          {busy ? summary(rows).settled + "/" : ""}
+          {rows.length}
+        </b>
+      )}
+    </Button>
+  )
+}
+
 export function Home() {
   const recent = useStudio((s) => s.recent)
   const models = useStudio((s) => s.models)
@@ -312,9 +352,13 @@ export function Home() {
       <div className="home-inner">
         <div className="home-heading">
           <h1>开始制作</h1>
-          <Button icon={FilePlus2} onClick={() => dialog("new")}>
-            新建文稿
-          </Button>
+          <div className="home-actions">
+            <BatchEntry />
+            <span className="divider" />
+            <Button icon={FilePlus2} onClick={() => dialog("new")}>
+              新建文稿
+            </Button>
+          </div>
         </div>
         <div className="start-grid">
           <ImportZone />

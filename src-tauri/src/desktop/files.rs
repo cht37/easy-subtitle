@@ -1,3 +1,5 @@
+pub mod batch;
+
 use super::{Response, Studio};
 use anyhow::{anyhow, ensure, Context};
 use ez_subtitle::{
@@ -14,16 +16,20 @@ const MEDIA: &[&str] = &[
 const SUBS: &[&str] = &["srt", "vtt", "ass", "ssa"];
 
 #[tauri::command]
-pub async fn pick_files(window: WebviewWindow) -> Response<Vec<PathBuf>> {
-    let files = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title("导入影片或已有字幕")
-        .add_filter("影片与字幕", &[MEDIA, SUBS].concat())
-        .add_filter("音视频", MEDIA)
-        .add_filter("字幕", SUBS)
-        .pick_files()
-        .await
-        .unwrap_or_default();
+pub async fn pick_files(window: WebviewWindow, batch: Option<bool>) -> Response<Vec<PathBuf>> {
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let dialog = if batch.unwrap_or(false) {
+        dialog
+            .set_title("添加音视频到批量识别")
+            .add_filter("音视频", MEDIA)
+    } else {
+        dialog
+            .set_title("导入影片或已有字幕")
+            .add_filter("影片与字幕", &[MEDIA, SUBS].concat())
+            .add_filter("音视频", MEDIA)
+            .add_filter("字幕", SUBS)
+    };
+    let files = dialog.pick_files().await.unwrap_or_default();
     Ok(files.into_iter().map(|f| f.path().to_owned()).collect())
 }
 

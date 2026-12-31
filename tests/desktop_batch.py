@@ -1,0 +1,329 @@
+"""Windows batch workflow in disposable WebView2 profiles. No downloads or external media."""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+from acceptance import ff, speak
+import desktop_smoke as app
+
+
+def projects(work):
+    with closing(sqlite3.connect(work / "data" / "studio.sqlite3")) as db:
+        return [json.loads(row[0]) for row in db.execute("SELECT info FROM projects ORDER BY rowid")]
+
+
+def select_folder(page, pid, folder):
+    page.get_by_role("button", name="添加文件夹").click()
+    app.file_dialog(page, pid, folder)
+
+
+def clear(page):
+    page.locator(".clear-batch").click()
+    page.get_by_role("button", name="确定清空").click()
+    expect(page.locator(".batch-empty")).to_be_visible()
+
+
+def check_layout(page):
+    overflow = page.locator(".application, .batch-main, .batch-board, .batch-toolbar, .batch-row, "
+                            ".batch-heading, .batch-inspector, .batch-progress, .titlebar").evaluate_all(
+        "items => items.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.className)"
+    )
+    assert not overflow, overflow
+
+
+def verify_consent(pw, work):
+    folder = work / "待识别"
+    nested = folder / "子目录"
+    nested.mkdir(parents=True)
+    first = folder / "01 采访片段.mp4"
+    second = folder / "02 另一段很长的文件名用来检查最小窗口尺寸下操作按钮仍可用.mp4"
+    shutil.copyfile(app.ROOT / "assets/color.mp4", first)
+    shutil.copyfile(app.ROOT / "assets/iceland.mp4", second)
+    (nested / "ignore.mp4").write_bytes(b"ignore")
+    first.with_suffix(".srt").write_bytes(b"unrelated")
+    with app.desktop(pw, work, missing=True) as (page, pid):
+        ui = page.locator
+        page.set_viewport_size({"width": 960, "height": 600})
+        page.keyboard.press("Control+Shift+o")
+        expect(ui(".batch-empty")).to_be_visible()
+        select_folder(page, pid, folder)
+        expect(ui(".batch-state.ready")).to_have_count(2, timeout=15000)
+        expect(ui(".batch-note")).to_contain_text("已略过 2")
+        check_layout(page)
+        app.screenshot(page, "batch-compact")
+        page.keyboard.press("Control+o")
+        app.file_dialog(page, pid, first)
+        expect(ui(".batch-note")).to_contain_text("重复文件")
+        expect(ui(".batch-row")).to_have_count(2)
+        ui(".batch-row-actions button").last.click()
+        page.get_by_role("menuitem", name="优先识别").click()
+        expect(ui(".batch-file strong").first).to_have_text(second.name)
+        ui(".file-setting").first.click()
+        page.get_by_role("menuitem", name="英语", exact=True).click()
+        expect(ui(".file-setting").first).to_have_text("英语")
+        ui(".clear-batch").click()
+        page.keyboard.press("Escape")
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        ui(".batch-start").click()
+        expect(ui(".dialog.modal-prepare")).to_contain_text("批量识别", timeout=15000)
+        page.get_by_role("button", name="暂不下载").click()
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        assert not projects(work)
+        page.keyboard.press("Escape")
+        expect(ui(".home")).to_be_visible()
+    # A changed source must be confirmed. Reopening a queue never starts a job.
+    shutil.copyfile(app.ROOT / "assets/iceland.mp4", first)
+    with app.desktop(pw, work, missing=True) as (page, _):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-state.failed")).to_have_count(1)
+        expect(ui(".batch-row").last).to_contain_text("原文件已变化")
+        expect(ui(".file-setting").first).to_have_text("英语")
+        ui(".batch-row").last.get_by_role("button", name="重新排队").click()
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        clear(page)
+        assert not projects(work)
+    print("PASS folder, compact layout, duplicates, priority, language, consent and recovery", flush=True)
+
+
+def verify_long_queue(pw, work):
+    folder = work / "分集"
+    folder.mkdir()
+    clip = work / "片头.mp4"
+    ff("-i", app.ROOT / "assets/color.mp4", "-t", "1", "-c", "copy", clip)
+    for number in range(64, 0, -1):
+        shutil.copyfile(clip, folder / f"第 {number} 集.mp4")
+    with app.desktop(pw, work, missing=True) as (page, pid):
+        ui = page.locator
+        page.keyboard.press("Control+Shift+o")
+        select_folder(page, pid, folder)
+        expect(ui(".batch-start")).to_contain_text("开始识别 · 64", timeout=30000)
+        expect(ui(".batch-file strong").nth(1)).to_have_text("第 2 集.mp4")
+        assert 1 < ui(".batch-row").count() < 32
+        ui(".batch-files").evaluate("e => e.scrollTo(0, e.scrollHeight)")
+        expect(ui(".batch-file strong").last).to_have_text("第 64 集.mp4")
+        ui(".batch-sidecar").click()
+        page.keyboard.press("Escape")
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-file strong").last).to_have_text("第 64 集.mp4")
+        expect(ui(".batch-sidecar input")).to_be_checked()
+        check_layout(page)
+        clear(page)
+        assert not projects(work)
+        print("PASS natural order, long virtualized queue, scroll restoration and clear", flush=True)
+
+
+def verify_batch(pw, work):
+    color = work / "01 光影练习 · 风的形状.mp4"
+    ice = work / "02 冰岛南岸 · 海浪与黑沙滩.mp4"
+    film = work / "03 影棚访谈 · 双音轨.mp4"
+    audio = work / "04 录音室 · 旁白.m4a"
+    bad = work / "05 旧录像 · 待修复.mov"
+    shutil.copyfile(app.ROOT / "assets/color.mp4", color)
+    shutil.copyfile(app.ROOT / "assets/iceland.mp4", ice)
+    ff("-i", color, "-i", ice, "-map", "0:v", "-map", "0:a", "-map", "1:a", "-c", "copy",
+       "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+       "-disposition:a:0", "0", "-disposition:a:1", "default", film)
+    ff("-i", ice, "-vn", "-c:a", "copy", audio)
+    bad.write_text("invalid input")
+    old = color.with_suffix(".srt")
+    old.write_bytes(b"Preserve this file")
+    output = work / "导出"
+    output.mkdir()
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        expect(ui(".home-footer")).to_contain_text("就绪", timeout=20000)
+        app.screenshot(page, "batch-home")
+        ui(".home .batch-entry").click()
+        app.screenshot(page, "batch-empty")
+        page.keyboard.press("Escape")
+        app.import_file(page, pid, (color, ice, film, audio, bad))
+        expect(ui(".batch-state.ready")).to_have_count(4, timeout=15000)
+        expect(ui(".batch-state.failed")).to_have_count(1)
+        assert not projects(work)
+        expect(ui(".batch-track")).to_contain_text("日语")
+        ui(".batch-track").click()
+        expect(ui(".track-list > div")).to_have_count(2)
+        choice = ui(".track-list > div").first
+        choice.get_by_role("button", name="试听").click()
+        expect(choice.get_by_role("button", name="停止")).to_be_visible()
+        choice.locator("button").first.click()
+        ui(".track-form .solid").click()
+        expect(ui(".batch-track")).to_contain_text("英语")
+        ui(".file-setting").first.click()
+        page.get_by_role("menuitem", name="英语", exact=True).click()
+        ui(".batch-sidecar").click()
+        ui(".batch-filter").filter(has_text="需检查").click()
+        expect(ui(".batch-row")).to_have_count(1)
+        expect(ui(".file-detail")).not_to_contain_text(str(work))
+        ui(".batch-filter").first.click()
+        check_layout(page)
+        app.screenshot(page, "batch-before")
+
+        ui(".batch-start").click()
+        expect(ui(".batch-locate")).to_have_text("正在处理第 1 个文件", timeout=15000)
+        page.get_by_role("button", name="本片后暂停").click()
+        expect(ui(".batch-start")).to_contain_text("继续识别", timeout=90000)
+        expect(ui(".batch-state.done")).to_have_count(1)
+        assert len(projects(work)) == 1
+        assert old.read_bytes() == b"Preserve this file"
+        assert "-->" in color.with_name(color.stem + " (2).srt").read_text("utf8")
+        app.screenshot(page, "batch-paused")
+        print("PASS multi-select, track, invalid file, pause, numbered SRT", flush=True)
+        ui(".batch-start").click()
+        expect(ui(".batch-locate")).to_have_text("正在处理第 2 个文件", timeout=15000)
+        page.wait_for_function("""() => {
+            const p = document.querySelector('.batch-state.working progress')
+            return (p && p.value > 0) || document.querySelectorAll('.batch-state.done').length > 1
+        }""", timeout=90000)
+        app.screenshot(page, "batch-working")
+        # Open a finished document while the queue continues in the background.
+        ui(".batch-row[data-status=done]").first.get_by_role("button", name="打开").click()
+        expect(ui(".cue-main").first).to_be_visible(timeout=12000)
+        ui(".cue-main").first.dblclick()
+        ui(".inline-editor").fill("这句已校对，保留修改。")
+        page.keyboard.press("Enter")
+        expect(ui(".cue-main").first).to_have_text("这句已校对，保留修改。")
+        ui(".title-actions .batch-entry").click()
+        expect(ui(".batch-state.done")).to_have_count(4, timeout=180000)
+        results = projects(work)
+        assert len(results) == 4 and all(p["stage"] == "complete" for p in results)
+        assert results[0]["language"] == "en" and results[2]["track"] == 1
+        assert all("-->" in p.with_suffix(".srt").read_text("utf8") for p in [ice, film, audio])
+        print("PASS background recognition and edits", ui(".batch-state.done").all_inner_texts(), flush=True)
+        app.screenshot(page, "batch-after")
+        ui(".batch-controls .solid").click()
+        app.file_dialog(page, pid, output)
+        expect(ui(".notice")).to_contain_text("已导出 4 份 SRT", timeout=15000)
+        assert len(list(output.glob("*.srt"))) == 4
+        assert "这句已校对" in (output / old.name).read_text("utf8")
+        assert old.read_bytes() == b"Preserve this file"
+
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-state.done")).to_have_count(4, timeout=15000)
+        expect(ui(".batch-sidecar input")).to_be_checked()
+        clear(page)
+        assert projects(work) == results
+        page.keyboard.press("Control+o")
+        app.file_dialog(page, pid, color)
+        expect(ui(".batch-state.existing")).to_have_count(1)
+        ui(".batch-row-actions .icon").click()
+        page.get_by_role("menuitem", name="另建稿件重新识别").click()
+        expect(ui(".batch-fork")).to_be_visible()
+        ui(".batch-sidecar").click()
+        ui(".batch-start").click()
+        expect(ui(".batch-state.done")).to_have_count(1, timeout=90000)
+        updated = projects(work)
+        assert len(updated) == 5 and updated[:4] == results
+        assert not color.with_name(color.stem + " (3).srt").exists()
+        print("PASS manual export, restored results, clearing, protected edits and a separate draft", flush=True)
+
+    # The selected fork must survive a restart, even though the original
+    # project's fingerprint also matches the media.
+    with app.desktop(pw, work) as (page, _):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-state.done small")).to_be_visible()
+        ui(".batch-row-actions").get_by_role("button", name="打开").click()
+        expect(ui(".cue-main").first).to_be_visible()
+        expect(ui(".cue-main").first).not_to_contain_text("这句已校对")
+        print("PASS restored draft points to the selected recognition attempt", flush=True)
+
+
+def verify_stop(pw, work):
+    files = tuple(work / f"片段 {i}.mp4" for i in range(1, 5))
+    for path in files:
+        shutil.copyfile(app.ROOT / "assets/color.mp4", path)
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        app.import_file(page, pid, files[:3])
+        expect(ui(".batch-state.ready")).to_have_count(3)
+        ui(".batch-start").click()
+        expect(ui(".batch-locate")).to_be_visible(timeout=20000)
+        ui(".batch-row").last.locator(".batch-row-actions .icon").click()
+        page.get_by_role("menuitem", name="优先识别").click()
+        expect(ui(".batch-row").nth(1)).to_contain_text(files[2].name)
+        ui(".batch-row.current").get_by_role("button", name="取消识别").click()
+        expect(ui(".batch-state.cancelled")).to_have_count(1, timeout=30000)
+        expect(ui(".batch-row.current")).to_contain_text(files[2].name)
+        ui(".batch-controls").get_by_role("button", name="停止批次").click()
+        page.get_by_role("button", name="停止识别").click()
+        expect(ui(".batch-state.cancelled")).to_have_count(2, timeout=30000)
+        expect(ui(".batch-start")).to_contain_text("继续识别")
+        assert all(p["stage"] in {"cancelled", "waiting"} for p in projects(work))
+        ui(".batch-controls .solid").click()
+        expect(ui(".batch-row.current")).to_contain_text(files[1].name, timeout=20000)
+        page.keyboard.press("Control+o")
+        app.file_dialog(page, pid, files[3])
+        expect(ui(".batch-row")).to_have_count(4)
+        expect(ui(".batch-state.done")).to_have_count(2, timeout=120000)
+        ready = [p["name"] for p in projects(work) if p["stage"] == "complete"]
+        assert ready == [files[1].stem, files[3].stem], ready
+        assert not list(work.glob("*.srt"))
+        ui(".batch-controls").get_by_role("button", name="重新排队").click()
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        expect(ui(".batch-state.done")).to_have_count(2)
+        print("PASS reprioritization, cancel one, confirmed stop, resume, add mid-run and retry only failures",
+              flush=True)
+
+
+def verify_interruption(pw, work):
+    """Closing mid-run must preserve partial cues and never launch the next job."""
+    english = work / "01 English.m4a"
+    chinese = work / "02 普通话.wav"
+    ff("-stream_loop", "2", "-i", app.ROOT / "assets/color.mp4", "-vn", "-c:a", "copy", english)
+    speak(work / "中文.wav", "今天的天气很好，我们一起去公园散步。", zh=True)
+    ff("-i", work / "中文.wav", "-af", "adelay=3200:all=1,apad", "-ar", "16000", "-t", "14", chinese)
+    with app.desktop(pw, work) as (page, pid):
+        ui = page.locator
+        app.import_file(page, pid, (english, chinese))
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        ui(".file-setting").last.click()
+        page.get_by_role("menuitem", name="中文", exact=True).click()
+        ui(".batch-sidecar").click()
+        ui(".batch-start").click()
+        page.wait_for_function(
+            "() => document.querySelector('.batch-state.working progress')?.value > 0",
+            timeout=90000,
+        )
+        # The context manager closes the actual window via its own title bar.
+
+    with app.desktop(pw, work) as (page, _):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-state.cancelled, .batch-state.failed")).to_have_count(1, timeout=15000)
+        expect(ui(".batch-state.ready")).to_have_count(1)
+        expect(ui(".batch-state small").first).to_be_visible()
+        expect(ui(".file-setting")).to_have_text("中文")
+        assert len(projects(work)) == 1 and not list(work.glob("*.srt"))
+        ui(".batch-row").first.get_by_role("button", name="重新排队").click()
+        expect(ui(".batch-state.ready")).to_have_count(2)
+        # Run the short Chinese file first, then stop after it.
+        ui(".batch-row-actions .icon").last.click()
+        page.get_by_role("menuitem", name="优先识别").click()
+        ui(".batch-start").click()
+        page.get_by_role("button", name="本片后暂停").click(timeout=20000)
+        expect(ui(".batch-start")).to_contain_text("继续识别", timeout=90000)
+        assert "公" in chinese.with_suffix(".srt").read_text("utf8")
+        assert not english.with_suffix(".srt").exists()
+        assert projects(work)[1]["language"] == "zh"
+        print("PASS interrupted session, partial cues, saved language, Chinese speech and pause", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", type=Path, help="Packaged executable, defaults to the custom-protocol debug build")
+    args = parser.parse_args()
+    if args.exe:
+        app.EXE = args.exe.resolve(strict=True)
+    with sync_playwright() as playwright:
+        for case in (verify_consent, verify_long_queue, verify_batch, verify_stop, verify_interruption):
+            with tempfile.TemporaryDirectory(prefix="ez-batch-", dir=app.PROOF) as root:
+                case(playwright, Path(root))

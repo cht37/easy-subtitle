@@ -22,6 +22,7 @@ export type Stage =
 export type ProjectInfo = {
   id: string
   name: string
+  importKey?: string
   media: Media
   stage: Stage
   track: number | null

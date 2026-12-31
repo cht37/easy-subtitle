@@ -13,7 +13,7 @@ use ez_subtitle::{
     workspace::Workspace,
 };
 use serde::Serialize;
-use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{ipc::Channel, Manager, State};
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +41,8 @@ struct Studio {
     preview_dir: Mutex<Option<tempfile::TempDir>>,
     preview_cancel: Mutex<CancellationToken>,
     thumbnails: tokio::sync::Semaphore,
+    // Files in the queue can be auditioned before creating a saved project.
+    queued: Mutex<HashMap<String, ProjectInfo>>,
     last_export: Mutex<Option<PathBuf>>,
     _lock: fs::File,
 }
@@ -77,6 +79,7 @@ impl Studio {
             preview_dir: Mutex::new(Some(preview)),
             preview_cancel: Mutex::new(CancellationToken::new()),
             thumbnails: tokio::sync::Semaphore::new(2),
+            queued: Mutex::new(HashMap::new()),
             last_export: Mutex::new(None),
             _lock: lock,
         })
@@ -107,6 +110,12 @@ impl Studio {
     }
     fn stop_previews(&self) {
         std::mem::take(&mut *self.preview_cancel.lock().unwrap()).cancel();
+    }
+    fn preview_info(&self, id: &str) -> anyhow::Result<ProjectInfo> {
+        if let Some(info) = self.queued.lock().unwrap().get(id).cloned() {
+            return Ok(info);
+        }
+        self.store.info(id)
     }
     async fn preview_task<T>(
         &self,
@@ -337,6 +346,11 @@ pub fn run() {
             fork_project,
             files::pick_files,
             files::import_files,
+            files::batch::batch_paths,
+            files::batch::inspect_batch_file,
+            files::batch::release_batch_files,
+            files::batch::batch_project,
+            files::batch::export_batch,
             files::sample_project,
             files::text_project,
             files::preview_export,
