@@ -14,6 +14,8 @@ Mac 上将下文的 Ctrl 换成 ⌘，Alt 换成 ⌥。重做使用 ⇧⌘Z，�
 4. 左侧会逐段显示字幕。空格播放，单击一句定位，R 回听，L 循环。双击改字，点击起止时间精调。可直接拖动选中片段的边缘，按住 Alt 暂停吸附，Esc 放弃拖动。
 5. 按 Ctrl+E 核对预览。本地影片默认打开原片所在文件夹，按影片主文件名另存为 UTF-8 SRT。确认路径后才会写出独立字幕文件。若重名，系统会询问是否覆盖。完成后可在访达或资源管理器中定位文件。
 
+**从 NAS 识别。** 在资源管理器或访达中连接共享文件夹后，可直接选择影片。识别和波形生成遇到少量坏音频帧时，会继续读取所选音轨，按后续时间戳补入静音。损坏处的对白可能缺字，建议回听。若提示「未能完整读取影片」，请检查共享连接和原片是否完整，必要时复制到本机后重试。若提示「损坏的音频帧过多」，请改选其他音轨或更换片源。
+
 Windows 版需要 WebView2 Runtime。Windows 构建产物没有代码签名，未在全新 Windows 10 电脑上验证安装。使用便携版时请先完整解压 ZIP。构建产物、模型、临时目录和个人稿件均不入库。
 
 ![本机工作台内置样片与文稿](ez-studio-windows.png)
@@ -159,6 +161,8 @@ python tests/quality.py .work/quality-studio
 python tests/long_media.py .work/long-studio --measure
 python tests/desktop_long.py .work/long-studio --exe $exe
 ```
+
+[识别验收](../tests/acceptance.py)会在两句对白之间损坏一个 AAC 包，检查两句均可导出、第二句起点与完好版本相差不超过 10 毫秒。另测音轨严重损坏和保留索引但截断的 MP4，确认两者均提示失败且不写出 SRT。
 
 生成测试素材和首次转写后，给 `quality.py` 或 `long_media.py` 加 `--score-only` 可以只重读字幕计分。语言测试目录下的 `score.json` 记录字符或词的编辑距离。长片目录中的 `timing.json` 逐条记录固定的 30 句抽样时间差，还汇总全部参考句和各轮首句的匹配结果。`measurement.json` 和 `desktop.json` 分别记录 CLI 及桌面性能。
 

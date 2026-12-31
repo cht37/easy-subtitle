@@ -9,7 +9,7 @@ use crate::models::Models;
 use crate::speech::SpeechSession;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
-use std::{path::Path, process::Stdio};
+use std::path::Path;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -341,27 +341,7 @@ impl Engine {
         publish(Batch::progress(Stage::Reading, 0))?;
         let enhanced = session.is_some();
         let multi = language == "multi";
-        let mut decoder = self
-            .tools
-            .speech_input(media, track, enhanced)
-            .await?
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("无法启动 FFmpeg，请检查运行组件")?;
-        let mut stdout = decoder.stdout.take().unwrap();
-        let stderr = decoder.stderr.take().unwrap();
-        let diagnostics = tokio::spawn(async move {
-            let mut description = Vec::new();
-            let mut stderr = stderr;
-            let _ = (&mut stderr).take(4096).read_to_end(&mut description).await;
-            let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
-            String::from_utf8_lossy(&description)
-                .trim()
-                .chars()
-                .take(180)
-                .collect::<String>()
-        });
+        let mut decoder = self.tools.speech_input(media, track, enhanced).await?;
         let mut origin = 0;
         let mut cursor = 0;
         let mut overlap = false;
@@ -373,7 +353,7 @@ impl Engine {
         let mut detected = None::<String>;
         loop {
             let need = WINDOW as usize * BYTES_PER_MS - pcm.len();
-            let n = (&mut stdout)
+            let n = (&mut decoder.pcm)
                 .take(need as u64)
                 .read_to_end(&mut pcm)
                 .await
@@ -550,10 +530,7 @@ impl Engine {
         if let Some(session) = session {
             session.finish().await;
         }
-        tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await?;
-        let status = decoder.wait().await?;
-        let detail = diagnostics.await.unwrap_or_default();
-        ensure!(status.success(), "音轨解码失败，请更换音轨或影片。{detail}");
+        decoder.finish().await?;
         ensure!(cursor > 0, "音轨未解码出有效音频，请更换音轨");
         Ok(if count > 0 {
             Stage::Complete

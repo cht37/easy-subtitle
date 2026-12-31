@@ -4,7 +4,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::task::JoinHandle;
 
 #[derive(Clone)]
 pub struct Tools {
@@ -50,23 +52,28 @@ impl Tools {
         child
     }
 
-    pub fn ffmpeg(&self) -> Command {
+    fn ffmpeg_base(&self) -> Command {
         let mut cmd = self.command("ffmpeg");
         cmd.args([
             "-nostdin",
             "-hide_banner",
             "-v",
             "error",
-            "-xerror",
             "-protocol_whitelist",
             "file,pipe",
         ]);
         cmd
     }
 
+    pub fn ffmpeg(&self) -> Command {
+        let mut cmd = self.ffmpeg_base();
+        cmd.arg("-xerror");
+        cmd
+    }
+
     /// Read from the common media time origin. first_pts pads a delayed audio
     /// stream and async compensates for timestamp gaps. Never seek each chunk.
-    pub fn decode(&self, media: &Media, track: u32) -> Result<Command> {
+    pub fn decode(&self, media: &Media, track: u32) -> Result<AudioDecoder> {
         self.decode_track(media, track, &audio_filter(None, false))
     }
 
@@ -75,7 +82,7 @@ impl Tools {
         media: &Media,
         track: u32,
         dialogue: bool,
-    ) -> Result<Command> {
+    ) -> Result<AudioDecoder> {
         if !dialogue {
             return self.decode(media, track);
         }
@@ -99,9 +106,12 @@ impl Tools {
         self.decode_track(media, track, &audio_filter(layout.as_deref(), true))
     }
 
-    fn decode_track(&self, media: &Media, track: u32, filter: &str) -> Result<Command> {
+    fn decode_track(&self, media: &Media, track: u32, filter: &str) -> Result<AudioDecoder> {
         media.check_track(track)?;
-        let mut cmd = self.ffmpeg();
+        // Only streaming PCM may skip isolated bad packets. FFmpeg's default
+        // error budget is 2/3 of frames, far too high for a usable transcript.
+        let mut cmd = self.ffmpeg_base();
+        cmd.args(["-max_error_rate", "0.01", "-abort_on", "empty_output"]);
         cmd.args(["-copyts", "-start_at_zero", "-i"])
             .arg(media.path()?)
             .args([
@@ -122,7 +132,7 @@ impl Tools {
                 "s16le",
                 "pipe:1",
             ]);
-        Ok(cmd)
+        AudioDecoder::spawn(cmd)
     }
 
     pub async fn probe(&self, path: &Path) -> Result<Media> {
@@ -237,8 +247,81 @@ impl Tools {
     }
 }
 
+/// Recognition and the waveform must agree on both the PCM clock and whether
+/// the input finished. Drain stderr concurrently even when many packets fail.
+pub struct AudioDecoder {
+    pub pcm: ChildStdout,
+    child: Child,
+    diagnostics: JoinHandle<Result<String>>,
+}
+
+impl AudioDecoder {
+    fn spawn(mut cmd: Command) -> Result<Self> {
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("无法启动 FFmpeg，请检查运行组件")?;
+        let pcm = child.stdout.take().unwrap();
+        let diagnostics = tokio::spawn(audio_diagnostics(child.stderr.take().unwrap()));
+        Ok(Self {
+            pcm,
+            child,
+            diagnostics,
+        })
+    }
+
+    pub async fn finish(mut self) -> Result<()> {
+        // FFmpeg reports a breached -max_error_rate only at the end of the stream.
+        const EXCESSIVE_DECODE_ERRORS: i32 = 69;
+        tokio::io::copy(&mut self.pcm, &mut tokio::io::sink()).await?;
+        let status = self.child.wait().await?;
+        let detail = self.diagnostics.await??;
+        ensure!(
+            status.code() != Some(EXCESSIVE_DECODE_ERRORS),
+            "音轨解码失败，损坏的音频帧过多，请更换音轨或影片。"
+        );
+        ensure!(status.success(), "音轨解码失败，请更换音轨或影片。{detail}");
+        Ok(())
+    }
+}
+
+async fn audio_diagnostics(stderr: impl AsyncRead + Unpin) -> Result<String> {
+    let mut stderr = BufReader::new(stderr);
+    let mut line = Vec::new();
+    let mut detail = String::new();
+    let mut read_failed = false;
+    loop {
+        line.clear();
+        let mut chunk = (&mut stderr).take(4096);
+        if chunk.read_until(b'\n', &mut line).await? == 0 {
+            break;
+        }
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim();
+        // Without -xerror FFmpeg can exit successfully after a demuxer
+        // error, e.g. a truncated MP4 or a disconnected network share.
+        if text.starts_with("[in#")
+            || text.contains("partial file")
+            || text.contains("Input/output error")
+        {
+            read_failed = true;
+        }
+        if detail.is_empty() {
+            detail = text.chars().take(180).collect();
+        }
+    }
+    ensure!(
+        !read_failed,
+        "音轨解码失败，未能完整读取影片。请检查文件和网络连接，或复制到本机后重试。"
+    );
+    Ok(detail)
+}
+
 fn audio_filter(layout: Option<&str>, dialogue: bool) -> String {
-    const CLOCK: &str = "aresample=16000:async=1:first_pts=0";
+    // FFmpeg defaults to a 100 ms gap threshold. A single missing AAC frame
+    // at 48 kHz is only 21 ms and still needs silence to keep later cues aligned.
+    const CLOCK: &str = "aresample=16000:async=1:first_pts=0:min_hard_comp=0.01";
     if !dialogue {
         return CLOCK.into();
     }
@@ -284,9 +367,27 @@ pub async fn run(cmd: &mut Command, description: &str) -> Result<Output> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn packet_errors_do_not_hide_a_later_input_failure() {
+        let packet = "[aac @ 0] Number of bands (62) exceeds limit (46).\r\n\
+                      [aist#0:1/aac @ 0] [dec:aac @ 0] Error submitting packet to decoder: Invalid data\r\n";
+        let log = packet.repeat(100);
+        let detail = audio_diagnostics(log.as_bytes()).await.unwrap();
+        assert_eq!(detail, packet.lines().next().unwrap());
+        for error in [
+            "[in#0/mov,mp4 @ 0] Error during demuxing: Connection reset",
+            "[mov,mp4 @ 0] stream 1, offset 0x1000: partial file",
+            "Input/output error",
+        ] {
+            let interrupted = format!("{log}{error}");
+            let err = audio_diagnostics(interrupted.as_bytes()).await.unwrap_err();
+            assert!(err.to_string().contains("未能完整读取影片"));
+        }
+    }
+
     #[test]
     fn only_emphasize_the_center_of_declared_surround_dialogue() {
-        let simple = "aresample=16000:async=1:first_pts=0";
+        let simple = "aresample=16000:async=1:first_pts=0:min_hard_comp=0.01";
         assert_eq!(audio_filter(Some("5.1"), false), simple);
         for layout in [None, Some("stereo"), Some("quad"), Some("7.1(wide)")] {
             assert_eq!(
