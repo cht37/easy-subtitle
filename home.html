@@ -45,7 +45,7 @@
             </a>
             <a class="secondary" href="#start">
               <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg>
-              运行桌面版
+              下载桌面版
             </a>
           </div>
           <p class="note">网页示例使用预置字幕，自动识别需使用桌面版。</p>
@@ -131,9 +131,12 @@
 
       <div class="wrap guide">
         <section id="start" aria-labelledby="start-title">
-          <h2 id="start-title">运行桌面版</h2>
-          <p>准备好 Node.js 和 Rust。Mac 需要 Xcode 命令行工具和 CMake，Windows 10 / 11 x64 需要 WebView2、MSVC 和 Windows SDK。</p>
-          <p>克隆仓库后，在项目根目录打开终端。</p>
+          <h2 id="start-title">下载桌面版</h2>
+          <p>Windows 10 / 11 x64 可选安装版或便携版，需要 WebView2。Mac 版支持 Apple Silicon 和 macOS 14 及以上版本。</p>
+          <a class="more" href="https://github.com/cht37/easy-subtitle/releases/latest">下载 Windows 或 Mac 版
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+          </a>
+          <p>如需从源码启动，请先按构建说明准备开发环境，再在仓库根目录运行以下命令。</p>
           <div class="commands">
             <pre><code>npm ci
 npm run desktop</code></pre>
@@ -148,7 +151,7 @@ npm run desktop</code></pre>
           <h2 id="questions-title">常见问题</h2>
           <details>
             <summary>现在能在 Mac 上用吗？</summary>
-            <p>可以。Mac 版面向运行 macOS 14 或更高版本的 Apple Silicon 电脑，支持 Metal 语音识别、离线中日翻译和字幕导出。运行 <code>npm run release</code> 可在本机生成 DMG。</p>
+            <p>可以。Mac 版支持 Metal 语音识别、离线中日翻译和字幕导出。打开 DMG，把 EZ Subtitle 拖到「应用程序」。当前版本使用临时签名，未经 Apple 公证。</p>
           </details>
           <details>
             <summary>视频会上传吗？</summary>

@@ -14,7 +14,7 @@
 | 自动转写 | whisper.cpp 和多语言 Whisper small、large-v3 | [本机转写引擎](../src-tauri/src/engine.rs)接入音轨解码、Silero VAD、轻声复检和分段语种检测，日文长句按假名与词组边界调整切分 |
 | 中日双向翻译 | 本机 CPU 推理，翻译模型独立准备 | [Rust 翻译任务](../src-tauri/src/translation.rs)通过匿名管道调用 [llama.cpp 工作进程](../tools/translation/worker.cpp)，复用现有字幕 ID、SQLite 编辑事务和撤销历史 |
 
-原有 [C# 宿主](../desktop/Program.cs)与[静态页面](../index.html)作为交互对照保留。Windows 试用版的构建、验证与限制见[工作台说明](STUDIO.md)。下文保留初始选型依据。
+原有 [C# 宿主](../desktop/Program.cs)与[静态页面](../index.html)作为交互对照保留。Windows 和 macOS 版的构建、验证与限制见[工作台说明](STUDIO.md)。下文保留初始选型依据。
 
 ## 组件选择
 

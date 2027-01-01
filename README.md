@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="docs/CLI.md">Agent CLI</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="#参与开发">参与开发</a>　·　<a href="LICENSE">GPL-3.0</a>
+  <a href="#下载桌面版">下载桌面版</a>　·　<a href="docs/CLI.md">Agent CLI</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="LICENSE">GPL-3.0</a>
 </p>
 
-**EZ Subtitle** 是一款适用于 macOS 和 Windows 的本地字幕编辑器。拖入影片，用 Whisper 把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
+**EZ Subtitle** 是一款适用于 macOS 和 Windows 的开源字幕编辑器。拖入影片，用 Whisper 在本机把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
 
 影片、声音和文稿留在本机。首次识别或翻译时，应用会列出缺少的模型、下载来源和所需空间，等你确认后再下载。模型准备好后可以离线工作。
 
@@ -14,15 +14,12 @@
 
 ### 下载桌面版
 
-登录 GitHub，打开 [Actions → Desktop builds](https://github.com/cht37/easy-subtitle/actions/workflows/desktop.yml)，选择 `main` 上最近一次成功的构建。运行摘要中会显示文件的 SHA-256。
-
-- 私有草稿模式下，点击摘要中的「下载 Windows 和 Mac 构建包」，或在 [Releases](https://github.com/cht37/easy-subtitle/releases) 找到对应构建编号的 **Draft**。查看草稿需要仓库写入权限。
-- 常规模式下，在运行页面下方的 **Artifacts** 下载。附件保留 3 天。
-
-| 系统 | 下载文件 | SHA-256 校验文件 |
+| 系统 | 下载 EZ Subtitle 0.3.0 | SHA-256 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | 安装版 `*-x64-setup.exe` 或便携版 `*-Windows-x64.zip` | `SHA256SUMS.txt` |
-| Mac（Apple Silicon，macOS 14+） | `*-macOS-arm64.dmg` | 同名 `.dmg.sha256` |
+| Windows 10 / 11（x64） | [安装版（EXE）](https://github.com/cht37/easy-subtitle/releases/download/v0.3.0/EZ-Subtitle-0.3.0-x64-setup.exe) · [便携版（ZIP）](https://github.com/cht37/easy-subtitle/releases/download/v0.3.0/EZ-Subtitle-0.3.0-Windows-x64.zip) | [校验文件](https://github.com/cht37/easy-subtitle/releases/download/v0.3.0/SHA256SUMS.txt) |
+| macOS 14 及以上（Apple Silicon） | [安装镜像（DMG）](https://github.com/cht37/easy-subtitle/releases/download/v0.3.0/EZ-Subtitle-0.3.0-macOS-arm64.dmg) | [校验文件](https://github.com/cht37/easy-subtitle/releases/download/v0.3.0/EZ-Subtitle-0.3.0-macOS-arm64.dmg.sha256) |
+
+[查看 0.3.0 发布说明](https://github.com/cht37/easy-subtitle/releases/tag/v0.3.0) · [第三方组件及源码](docs/THIRD_PARTY.md)
 
 ### 先试一段 38 秒的样片
 
@@ -40,16 +37,9 @@
 
 ### 在 Windows 上处理自己的影片
 
-桌面版支持 **Windows 10 / 11 x64**，需要 WebView2。若已有安装包，安装后即可打开。使用便携版时，请完整解压 ZIP，保留主程序旁的 `runtime` 目录。
+**Windows 10 / 11 x64，需要 WebView2。** 运行 EXE 安装到当前账户，或完整解压 ZIP，保留 `runtime` 目录并双击 `EZ Subtitle.exe`。Windows 版未经代码签名，也可以按[构建说明](docs/STUDIO.md#构建)从源码启动。
 
-从源码启动前，请准备 Node.js 24、Rust stable MSVC、Visual Studio C++ 工具和 Windows SDK。在仓库根目录打开 PowerShell，运行以下命令。
-
-```powershell
-npm.cmd ci
-npm.cmd run desktop
-```
-
-首次构建会下载并校验运行组件。语音识别和翻译模型由应用按需管理，可在设置中更改[项目数据目录](docs/STUDIO.md#数据和处理路径)。
+按 Ctrl+O 选片或直接拖入影片。首次识别时，确认下载所需的模型，下载完成后会自动开始转写。校对后按 Ctrl+E 导出字幕。可在设置中更改[项目数据目录](docs/STUDIO.md#数据和处理路径)。
 
 ![Windows 工作台，文稿、画面、镜头和波形同步定位到第三句](docs/ez-studio-windows.png)
 
@@ -101,47 +91,6 @@ npm run --silent cli -- inspect assets/color.srt --first 1 --last 2
 - **想换模型重试**，取消后尚未手改的识别稿可以在原项目重试，已生成的部分会保存在「历史稿」。已完成或手改过的稿件会另建项目，保留原稿。
 
 在 RTX 5070 Ti 上处理同一段 122 秒的英语朗读和耳语录音，「对白增强」平均用时 **4.28 秒**，「影片精识」为 **9.70 秒**。两组均包含加载模型和写出 SRT 的时间。影片的对白密度和硬件会影响实际耗时，详见[速度、漏段与词错率实测](docs/RECOGNITION.md)。
-
-## 参与开发
-
-[`app/`](app/) 是 React 与 TypeScript 工作台，[`src-tauri/`](src-tauri/) 是 Rust 与 Tauri 2 桌面宿主。[语音识别](tools/speech/)和[中日翻译](tools/translation/)各自在本机进程中运行。
-
-[桌面构建工作流](.github/workflows/desktop.yml)在每次推送时分别在 Windows 和 macOS 上运行，也可以在 Actions 中点 **Run workflow** 选择分支手动构建。同一分支连续推送时会取消尚未完成的旧构建。两端独立运行测试、打包和验包。构建不包含模型权重，不会自动发布正式版本。
-
-默认使用 Actions 附件。私有仓库的附件存储额度用尽时，可在 **Settings → Secrets and variables → Actions → Variables** 将仓库变量 `EZ_SUBTITLE_DELIVERY` 设为 `draft`。两个平台都通过后，独立的 **Private draft** 任务会创建一份未发布的草稿，将五个文件全部下载回来校验。只有这个任务具有仓库内容写入权限。草稿需手动清理。额度恢复后，将变量改为 `artifacts` 即可让新构建恢复使用附件。
-
-如果只有交付任务失败，解决上传问题后可选 **Re-run failed jobs**。工作流会从本次运行的缓存恢复已验过的文件，重新校验 SHA-256 后再上传。缓存已过期或被移除时，请用 **Re-run all jobs** 重新构建。
-
-**开发 Mac 桌面版**需要 Xcode Command Line Tools、Node.js 24、Rust stable 和 CMake。在仓库根目录运行以下命令，首次启动会从校验过的源码构建运行组件。
-
-```sh
-npm ci
-npm run desktop
-```
-
-仅预览前端可运行 `npm run dev`，按终端提示打开 Vite 的本地地址。浏览器预览支持样片、文稿编辑、译文导入和导出。
-
-| 开发任务 | 在仓库根目录运行 |
-| --- | --- |
-| 前端类型检查与单元测试 | `npm run check` 和 `npm test` |
-| 准备本机运行组件 | `npm run runtime` |
-| 仅编译 Agent CLI | `npm run build:cli` |
-| Rust 测试（准备好运行组件后） | `cargo test --locked --manifest-path src-tauri/Cargo.toml --features cli` |
-| 生成 Mac 应用、DMG 和 SHA-256 校验文件 | `npm run release`，镜像位于 `release/` |
-| 生成 Windows NSIS 安装包 | `npm.cmd run package` |
-| 生成安装包、便携目录、ZIP 和 SHA-256 清单 | `npm.cmd run release`，产物位于 `release/` |
-
-更多细节见[构建步骤](docs/STUDIO.md#构建)和[回归验证](docs/STUDIO.md#回归验证)。反馈识别问题时，请注明原声语种、所选模式、实际使用的设备和漏句时间点，无需上传整部影片。
-
-<details>
-<summary>产品文档、原型与设计稿</summary>
-
-- [首版产品需求](docs/PRD.md) · [评审稿 PDF](docs/EZ-Subtitle-PRD.pdf) · [技术选型](docs/TECH_STACK.md) · [系统与交互设计](docs/DESIGN.md)
-- [设计交付说明](design/README.md) · [14 页设计稿](design/index.html) · [PDF](design/EZ-Subtitle-Design.pdf) · [SVG](design/source/) · [PNG](design/screens/) · [标志图册](design/brand/index.html)
-- [交互原型使用与构建](docs/prototype.md) · [原型录屏](docs/ez-subtitle-tour.mp4) · [文稿视图](docs/ez-subtitle-transcript.png)
-- [视觉参考](docs/visual-references.html) · [设计取舍](docs/design-references.md) · [同类工具工作流分析](docs/workflow-analysis.md)
-
-</details>
 
 ## 许可
 
