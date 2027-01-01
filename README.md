@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="#下载桌面版">下载桌面版</a>　·　<a href="docs/CLI.md">Agent CLI</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="LICENSE">GPL-3.0</a>
+  <a href="https://cht37.github.io/easy-subtitle/">项目主页</a>　·　<a href="#下载桌面版">下载桌面版</a>　·　<a href="docs/CLI.md">Agent CLI</a>　·　<a href="docs/STUDIO.md">工作台手册</a>　·　<a href="docs/RECOGNITION.md">识别实测</a>　·　<a href="LICENSE">GPL-3.0</a>
 </p>
 
 **EZ Subtitle** 是一款适用于 macOS 和 Windows 的开源字幕编辑器。拖入影片，用 Whisper 在本机把对白转成带时间码的初稿。对着画面和波形逐句回听、改字、调时，再把字幕保存到原片旁边。
@@ -23,9 +23,9 @@
 
 ### 先试一段 38 秒的样片
 
-克隆仓库后，用浏览器打开根目录的 [`home.html`](home.html)。拖动播放头，切换「原文」「双语」「译文」，还可以下载[样片的双语 SRT](assets/color.srt)。整个过程无需安装程序或下载模型。
+打开[项目主页](https://cht37.github.io/easy-subtitle/)即可播放《光影练习》。拖动播放头，切换「原文」「双语」「译文」，还可以下载[样片的双语 SRT](https://cht37.github.io/easy-subtitle/assets/color.srt)。无需安装程序或下载模型。
 
-在桌面浏览器中点「试用编辑器」，会打开[交互原型](index.html)。找到第 3 句「剩下的，就交给树叶。」，按 <kbd>R</kbd> 回听，双击改字，拖动黄色片段的边缘调时。样片使用预先编写的中英字幕，自动转写和机器翻译需要桌面版。
+在桌面浏览器中[试用编辑器](https://cht37.github.io/easy-subtitle/editor.html)。找到第 3 句「剩下的，就交给树叶。」，按 <kbd>R</kbd> 回听，双击改字，拖动黄色片段的边缘调时。样片使用预先编写的中英字幕，自动转写和机器翻译需要桌面版。
 
 ### 在 Mac 上处理自己的影片
 
