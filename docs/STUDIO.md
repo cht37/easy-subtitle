@@ -1,4 +1,4 @@
-# EZ Subtitle 0.3.0 本机字幕工作台
+# EZ Subtitle 1.0.0 本机字幕工作台
 
 [产品需求](PRD.md) · [交互设计](DESIGN.md) · [技术架构](TECH_STACK.md) · [运行组件与许可](THIRD_PARTY.md)
 
@@ -8,7 +8,7 @@ Mac 上将下文的 Ctrl 换成 ⌘，Alt 换成 ⌥。重做使用 ⇧⌘Z，�
 
 ## 从原片到字幕
 
-1. Mac 上从「应用程序」启动 EZ Subtitle。Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-0.3.0-x64-setup.exe` 安装到当前账户。
+1. Mac 上从「应用程序」启动 EZ Subtitle。Windows 10 / 11 x64 上打开 `release\EZ-Subtitle-1.0.0-Windows-x64\EZ Subtitle.exe`。可直接运行，须保留同层的 `runtime` 目录。也可以运行 `release\EZ-Subtitle-1.0.0-x64-setup.exe` 安装到当前账户。
 2. 直接拖入影片或点击「选择影片」。首轮推荐 H.264 画面、AAC 音轨的 MP4。只有一条音轨时会自动开始。多音轨可先试听 12 秒，拖动滑块可跳过片头。
 3. 首次使用前，应用会列出缺失的本机模型和所需空间。点「同意并下载」后，仅请求缺失或校验失败的模型文件。准备完成会接续当前影片。点「暂不下载」可以保留项目，稍后再识别。
 4. 左侧会逐段显示字幕。空格播放，单击一句定位，R 回听，L 循环。双击改字，点击起止时间精调。可直接拖动选中片段的边缘，按住 Alt 暂停吸附，Esc 放弃拖动。
@@ -162,7 +162,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features cli,c
 python tests/studio_smoke.py
 python tests/translation_session.py
 python tests/acceptance.py --player
-$exe = '.\release\EZ-Subtitle-0.3.0-Windows-x64\EZ Subtitle.exe'
+$exe = '.\release\EZ-Subtitle-1.0.0-Windows-x64\EZ Subtitle.exe'
 python tests/desktop_retry.py --exe $exe
 python tests/desktop_batch.py --exe $exe
 python tests/desktop_smoke.py --exe $exe

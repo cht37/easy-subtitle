@@ -6,7 +6,7 @@
 
 ## 安装和首次使用
 
-1. 打开 `EZ-Subtitle-0.3.0-macOS-arm64.dmg`，把 **EZ Subtitle** 拖到「应用程序」，推出磁盘映像后启动应用。当前版本使用本地临时签名，未做 Developer ID 签名和 Apple 公证。跨电脑传输后系统可能拦截打开。可在目标机按下文从源码构建。
+1. 打开 `EZ-Subtitle-1.0.0-macOS-arm64.dmg`，把 **EZ Subtitle** 拖到「应用程序」，推出磁盘映像后启动应用。当前版本使用本地临时签名，未做 Developer ID 签名和 Apple 公证。跨电脑传输后系统可能拦截打开。可在目标机按下文从源码构建。
 2. 点右侧样片即可试用校对、播放和导出，无需模型。按 ⌘O 导入自己的素材。也可以拖入文件，或在访达中选择「打开方式」→「EZ Subtitle」。同时选择同名影片和字幕可直接校对。只选影片时会从原声识别。
 3. 首次识别默认使用「对白增强」，需要约 466 MiB 的 Whisper small 和 Silero VAD。选择「影片精识」需要约 2.88 GiB，已安装且尚未设置偏好时会自动选中。两者优先使用 Metal，可用内存不足或处理失败时回退到 CPU。「基础识别」始终使用 CPU。
 4. 中文和日语双向翻译另需约 1.06 GiB 的 Hy-MT2 模型。下载前会显示来源和空间需求，可选「暂不下载」。安装包不含模型，模型准备好后可以离线使用。
@@ -65,7 +65,7 @@ npm run desktop
 | `npm run package` | Cargo 目标目录下的 `release/bundle/macos/EZ Subtitle.app` |
 | `npm run release` | 重新构建应用，在仓库 `release/` 生成 DMG 及对应的 `.sha256` |
 
-[打包脚本](../tools/macos/package-studio.sh)会校验签名、架构、系统库依赖及许可文件，挂载只读映像并用其中的 ffprobe 读取样片。可以在保存 DMG 和校验文件的目录中运行 `shasum -a 256 -c EZ-Subtitle-0.3.0-macOS-arm64.dmg.sha256` 核验文件。
+[打包脚本](../tools/macos/package-studio.sh)会校验签名、架构、系统库依赖及许可文件，挂载只读映像并用其中的 ffprobe 读取样片。可以在保存 DMG 和校验文件的目录中运行 `shasum -a 256 -c EZ-Subtitle-1.0.0-macOS-arm64.dmg.sha256` 核验文件。
 
 ## 回归验证
 
