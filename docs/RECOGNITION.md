@@ -1,6 +1,6 @@
 # EZ Subtitle 识别实测
 
-以下测量来自 0.3.0 版。复测命令中的程序路径已更新为 1.0.0 版的默认打包路径。
+以下测量来自 0.3.0 版。复测命令中的程序路径已更新为 1.1.0 版的默认打包路径。
 
 在这台配有 RTX 5070 Ti 的电脑上，建议用 **影片精识** 处理轻声、底噪和多人对白。先要一份快稿时选 **对白增强**。两种模式都能利用独显，并在单次任务中复用已经加载的模型。没有可用独显时会用 CPU。
 
@@ -140,7 +140,7 @@ python tests/long_media.py "$base/long" --mode film --measure --cli $cli
 以下桌面验证使用隔离工作区和已经准备好的本机模型。日语翻译一项还要有 Hy-MT2，不会自动下载。长片验证会在识别时修改和撤销第一句，跳到片尾，导出后与命令行输出逐句比对，并通过重启检查恢复情况。
 
 ```powershell
-$exe = '.\release\EZ-Subtitle-1.0.0-Windows-x64\EZ Subtitle.exe'
+$exe = '.\release\EZ-Subtitle-1.1.0-Windows-x64\EZ Subtitle.exe'
 python tests/desktop_film.py --exe $exe --gpu
 python tests/desktop_translation.py --exe $exe --film --model --speech "$base/fleurs/ja_jp/media/多人朗读.mp4"
 python tests/desktop_long.py "$base/long" --mode film --exe $exe

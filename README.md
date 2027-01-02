@@ -14,12 +14,12 @@
 
 ### 下载桌面版
 
-| 系统 | 下载 1.0.0 | 校验 |
+| 系统 | 下载 1.1.0 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装版 EXE](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/EZ-Subtitle-1.0.0-x64-setup.exe) · [便携版 ZIP](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/EZ-Subtitle-1.0.0-Windows-x64.zip) | [SHA-256](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/SHA256SUMS.txt) |
-| macOS 14+（Apple Silicon） | [安装镜像 DMG](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/EZ-Subtitle-1.0.0-macOS-arm64.dmg) | [SHA-256](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/EZ-Subtitle-1.0.0-macOS-arm64.dmg.sha256) |
+| Windows 10 / 11 x64 | [安装版 EXE](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/EZ-Subtitle-1.1.0-x64-setup.exe) · [便携版 ZIP](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/EZ-Subtitle-1.1.0-Windows-x64.zip) | [SHA-256](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/SHA256SUMS.txt) |
+| macOS 14+（Apple Silicon） | [安装镜像 DMG](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/EZ-Subtitle-1.1.0-macOS-arm64.dmg) | [SHA-256](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/EZ-Subtitle-1.1.0-macOS-arm64.dmg.sha256) |
 
-[查看 1.0.0 发布说明](https://github.com/cht37/easy-subtitle/releases/tag/v1.0.0) · [第三方组件及源码](docs/THIRD_PARTY.md)
+[查看 1.1.0 发布说明](https://github.com/cht37/easy-subtitle/releases/tag/v1.1.0) · [第三方组件及源码](docs/THIRD_PARTY.md)
 
 ### 先试一段 38 秒的样片
 

@@ -8,7 +8,7 @@ EZ Subtitle 的原创程序代码采用 GNU General Public License 第 3 版（`
 
 Windows 运行时由 [prepare-runtime.ps1](../tools/prepare-runtime.ps1) 从固定版本的发布包提取并编译本机工作进程。macOS 运行时由 [prepare-runtime.sh](../tools/macos/prepare-runtime.sh) 从固定版本的源码构建。两者均使用 SHA-256 校验下载文件。语音识别和翻译模型分开管理，安装包不含模型。
 
-[EZ Subtitle 1.0.0 源码](https://github.com/cht37/easy-subtitle/archive/refs/tags/v1.0.0.zip)包含[桌面版构建说明](STUDIO.md#构建)、依赖锁定文件和打包脚本。两端均通过独立进程调用 FFmpeg 和 ffprobe，可从同一发布页下载 [FFmpeg 8.1.1 源码](https://github.com/cht37/easy-subtitle/releases/download/v1.0.0/ffmpeg-8.1.1.tar.xz)。Windows 版沿用 Gyan 的 GPLv3 构建，macOS 版使用下述 LGPL 构建。
+[EZ Subtitle 1.1.0 源码](https://github.com/cht37/easy-subtitle/archive/refs/tags/v1.1.0.zip)包含[桌面版构建说明](STUDIO.md#构建)、依赖锁定文件和打包脚本。两端均通过独立进程调用 FFmpeg 和 ffprobe，可从同一发布页下载 [FFmpeg 8.1.1 源码](https://github.com/cht37/easy-subtitle/releases/download/v1.1.0/ffmpeg-8.1.1.tar.xz)。Windows 版沿用 Gyan 的 GPLv3 构建，macOS 版使用下述 LGPL 构建。
 
 ### macOS 运行组件
 

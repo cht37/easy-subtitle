@@ -1,4 +1,4 @@
-EZ Subtitle 1.0.0 · Windows x64 便携版
+EZ Subtitle 1.1.0 · Windows x64 便携版
 
 将整个压缩包解压到本地目录。保留 runtime 文件夹，双击 EZ Subtitle.exe。
 需要 Microsoft Edge WebView2 Runtime。安装版和免安装版共享当前 Windows 账户下的本机项目和模型。
@@ -28,6 +28,7 @@ EZ Subtitle 1.0.0 · Windows x64 便携版
 按 Ctrl+E 导出 UTF-8 SRT。本地影片默认另存到原片所在文件夹，可改选位置。已有文件需要确认才会覆盖。
 
 按 Ctrl+Shift+O 进入批量识别。默认只识别原文。勾选「识别后翻译字幕」，选好目标语言和 SRT 内容，再点「开始识别并翻译」。
+勾选「跳过已有字幕的影片」可跳过带内封字幕轨或同名外挂字幕的影片。取消勾选即可恢复排队。无法检测画面中的硬字幕。
 可在原片旁自动保存 SRT，或统一导出到文件夹。重名时自动编号。已出稿的项目可点「补译缺失字幕」，保留已有译文和锁定句。
 
 默认工作区为 %LOCALAPPDATA%\com.ezsubtitle.studio。若该目录存在 workspace.txt，应用会读取其中的工作区绝对路径。
@@ -38,5 +39,5 @@ EZ Subtitle 1.0.0 · Windows x64 便携版
 重新导入未变更的同一组文件会打开已有项目。取消或中断后重试，未手改的稿件沿用原项目。之前已生成的部分可在「全部项目 → 历史稿」中查看和复制。
 已完成、已修改或导入了字幕的项目，主动重新识别时会另建稿件。旧版同一影片、同一音轨的未修改失败或取消稿可从「历史稿 → 打开原稿」找回。
 Windows 版未经代码签名。原创程序代码采用 GNU GPL 第 3 版，全文见 runtime\EZ-Subtitle-LICENSE.txt。
-本版源码与发布说明见 https://github.com/cht37/easy-subtitle/releases/tag/v1.0.0 。
+本版源码与发布说明见 https://github.com/cht37/easy-subtitle/releases/tag/v1.1.0 。
 运行组件、字体和依赖的来源与许可见 runtime\THIRD_PARTY.md 和 runtime\THIRD-PARTY-NOTICES.txt。
