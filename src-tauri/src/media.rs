@@ -136,6 +136,11 @@ impl Tools {
     }
 
     pub async fn probe(&self, path: &Path) -> Result<Media> {
+        Ok(self.probe_with_subtitles(path).await?.0)
+    }
+
+    /// Keep subtitle presence out of persisted media and reuse the same ffprobe result.
+    pub async fn probe_with_subtitles(&self, path: &Path) -> Result<(Media, bool)> {
         ensure!(path.is_file(), "找不到影片，请重新选择素材");
         let mut cmd = self.command("ffprobe");
         cmd.args(["-v","error","-protocol_whitelist","file,pipe","-of","json","-show_entries",
@@ -216,7 +221,7 @@ impl Tools {
             .await
             .context("解码首帧超时，请更换影片")??;
         }
-        Ok(media)
+        Ok((media, has_subtitle_stream(streams)))
     }
 
     pub async fn audition(&self, media: &Media, track: u32, at: u64, target: &Path) -> Result<()> {
@@ -245,6 +250,12 @@ impl Tools {
         run(&mut cmd, "试听失败，请选择其他音轨").await?;
         Ok(())
     }
+}
+
+fn has_subtitle_stream(streams: &[Value]) -> bool {
+    streams
+        .iter()
+        .any(|stream| stream["codec_type"] == "subtitle")
 }
 
 /// Recognition and the waveform must agree on both the PCM clock and whether
@@ -366,6 +377,19 @@ pub async fn run(cmd: &mut Command, description: &str) -> Result<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_subtitles_are_detected_by_stream_type() {
+        let mut streams = vec![
+            serde_json::json!({"codec_type": "video"}),
+            serde_json::json!({"codec_type": "audio", "tags": {"title": "subtitle"}}),
+            serde_json::json!({"codec_type": "attachment"}),
+        ];
+        assert!(!has_subtitle_stream(&streams));
+        streams
+            .push(serde_json::json!({"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"}));
+        assert!(has_subtitle_stream(&streams));
+    }
 
     #[tokio::test]
     async fn packet_errors_do_not_hide_a_later_input_failure() {

@@ -17,7 +17,13 @@ use ez_subtitle::{
     workspace::Workspace,
 };
 use serde::Serialize;
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tauri::{ipc::Channel, Manager, State};
 use tokio_util::sync::CancellationToken;
 
@@ -50,6 +56,7 @@ struct Studio {
     thumbnails: tokio::sync::Semaphore,
     // Files in the queue can be auditioned before creating a saved project.
     queued: Mutex<HashMap<String, ProjectInfo>>,
+    sidecars: Arc<Mutex<files::batch::SidecarIndex>>,
     last_export: Mutex<Option<PathBuf>>,
     _lock: fs::File,
 }
@@ -87,6 +94,7 @@ impl Studio {
             preview_cancel: Mutex::new(CancellationToken::new()),
             thumbnails: tokio::sync::Semaphore::new(2),
             queued: Mutex::new(HashMap::new()),
+            sidecars: Default::default(),
             last_export: Mutex::new(None),
             _lock: lock,
         })

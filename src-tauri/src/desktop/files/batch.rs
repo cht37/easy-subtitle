@@ -1,6 +1,6 @@
 //! Read-only staging for the batch view. A file becomes a project only at
 //! the head of the queue. Recognition itself uses the same single-task IPC.
-use super::{import_key, stem, Response, Studio, MEDIA};
+use super::{import_key, stem, Response, Studio, MEDIA, SUBS};
 use anyhow::{ensure, Context};
 use ez_subtitle::{
     domain::{Project, ProjectInfo, Stage},
@@ -9,8 +9,10 @@ use ez_subtitle::{
 };
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 use tauri::{State, WebviewWindow};
 
@@ -80,9 +82,85 @@ pub async fn batch_paths(
     ))
 }
 
+// Only strip known subtitle tags. A shared prefix such as "Film.01" and
+// "Film.02" must never cause another episode to be skipped.
+fn subtitle_tag(tag: &str) -> bool {
+    const TAGS: &[&str] = &[
+        "zh", "cn", "tw", "hk", "chs", "cht", "hans", "hant", "chi", "zho", "cmn", "yue", "中文",
+        "简体", "繁体", "双语", "简中", "繁中", "中英", "中日", "ja", "jp", "jpn", "en", "eng",
+        "us", "gb", "ko", "kor", "de", "deu", "ger", "es", "spa", "fr", "fra", "fre", "it", "ita",
+        "pt", "por", "br", "ru", "rus", "forced", "default", "sdh", "cc", "hi",
+    ];
+    TAGS.contains(&tag)
+}
+
+// Index the last folder once for a batch of episodes. Cache names only:
+// truncating or replacing a file may not change the directory timestamp.
+#[derive(Default)]
+pub struct SidecarIndex {
+    folder: PathBuf,
+    modified: Option<SystemTime>,
+    names: HashMap<String, Vec<PathBuf>>,
+}
+
+impl SidecarIndex {
+    fn contains(&mut self, media: &Path) -> bool {
+        let Some(folder) = media.parent() else {
+            return false;
+        };
+        let modified = folder.metadata().and_then(|m| m.modified()).ok();
+        if self.folder != folder || modified.is_none() || self.modified != modified {
+            let Ok(files) = fs::read_dir(folder) else {
+                return false;
+            };
+            self.folder = folder.to_owned();
+            self.modified = modified;
+            self.names.clear();
+            for file in files.flatten() {
+                let path = file.path();
+                if !path.extension().is_some_and(|ext| {
+                    SUBS.iter()
+                        .copied()
+                        .chain(["sub", "sup"])
+                        .any(|s| ext.eq_ignore_ascii_case(s))
+                }) {
+                    continue;
+                }
+                let name = stem(&path).to_lowercase();
+                let mut base = name.as_str();
+                loop {
+                    self.names
+                        .entry(base.to_owned())
+                        .or_default()
+                        .push(path.clone());
+                    match base.rsplit_once(['.', '-', '_']) {
+                        Some((prefix, tag)) if subtitle_tag(tag) => base = prefix,
+                        _ => break,
+                    }
+                }
+            }
+        }
+        self.names
+            .get(&stem(media).to_lowercase())
+            .is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+            })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SubtitleSource {
+    Embedded,
+    Sidecar,
+}
+
 #[derive(Serialize)]
 pub struct Inspection {
     info: ProjectInfo,
+    subtitles: Option<SubtitleSource>,
     existing: Option<ProjectInfo>,
     count: Option<i64>,
     translated: i64,
@@ -117,9 +195,18 @@ pub async fn inspect_batch_file(
         return Err(anyhow::anyhow!("找不到文件，请检查路径或重新添加").into());
     }
     let key = import_key(Some(&path), None)?;
-    let media = studio.engine.tools.probe(&path).await?;
+    let (media, embedded) = studio.engine.tools.probe_with_subtitles(&path).await?;
     let mut info = ProjectInfo::new(stem(&path), media);
     info.import_key = Some(key);
+    let subtitles = if embedded {
+        Some(SubtitleSource::Embedded)
+    } else {
+        let index = studio.sidecars.clone();
+        tokio::task::spawn_blocking(move || index.lock().unwrap().contains(&path))
+            .await
+            .unwrap_or(false)
+            .then_some(SubtitleSource::Sidecar)
+    };
     let preferred = previous
         .as_deref()
         .filter(|_| previous_key == info.import_key);
@@ -139,6 +226,7 @@ pub async fn inspect_batch_file(
         .insert(info.id.clone(), info.clone());
     Ok(Inspection {
         info,
+        subtitles,
         count: existing.as_ref().map(|_| count),
         existing,
         translated,
@@ -148,6 +236,9 @@ pub async fn inspect_batch_file(
 
 #[tauri::command]
 pub fn release_batch_files(studio: State<'_, Studio>, ids: Vec<String>) {
+    if let Ok(mut index) = studio.sidecars.try_lock() {
+        *index = SidecarIndex::default();
+    }
     let mut files = studio.queued.lock().unwrap();
     for id in ids {
         files.remove(&id);
@@ -316,6 +407,52 @@ mod tests {
         selected.paths.sort();
         assert_eq!(selected.paths, [dir.join("a.mp3"), dir.join("b.MKV")]);
         assert_eq!((selected.folders, selected.skipped), (1, 2));
+    }
+
+    #[test]
+    fn sidecars_match_the_same_episode_with_optional_subtitle_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [
+            "剧集.01.SrT",
+            "剧集.02.zh-CN.ass",
+            "剧集.03.EN.forced.vtt",
+            "剧集.04_chs.ssa",
+            "剧集.05.sub",
+            "剧集.06.sup",
+            "剧集.07.txt",
+            "剧集.08.notes.srt",
+            "剧集.100.srt",
+        ] {
+            fs::write(root.join(name), "fixture").unwrap();
+        }
+        fs::create_dir(root.join("剧集.09.srt")).unwrap();
+        let mut index = SidecarIndex::default();
+        for episode in 1..=10 {
+            let media = root.join(format!("剧集.{episode:02}.mkv"));
+            assert_eq!(index.contains(&media), episode <= 6, "{media:?}");
+        }
+        assert!(!index.contains(&root.join("剧集.mkv")));
+    }
+
+    #[test]
+    fn sidecars_must_still_exist_and_be_nonempty_in_the_media_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let media = root.join("Film.mp4");
+        let caption = root.join("film.srt");
+        fs::create_dir(root.join("other")).unwrap();
+        fs::write(&caption, "").unwrap();
+        let mut index = SidecarIndex::default();
+        assert!(!index.contains(&media));
+        fs::write(&caption, "fixture").unwrap();
+        assert!(index.contains(&media));
+        assert!(!index.contains(&root.join("other/Film.mp4")));
+        assert!(index.contains(&media));
+        fs::write(&caption, "").unwrap();
+        assert!(!index.contains(&media));
+        fs::remove_file(&caption).unwrap();
+        assert!(!index.contains(&media));
     }
 
     #[test]
