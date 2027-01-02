@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { api, native, samples, type BatchPaths } from "./api"
+import { api, native, samples, type BatchInspection, type BatchPaths } from "./api"
 import { localizeResults } from "./conversion"
 import {
   captionModes,
@@ -16,6 +16,7 @@ import { targets, translationChange, type Target } from "./translation"
 export type RowStatus =
   | "checking"
   | "ready"
+  | "skipped"
   | "running"
   | "queuedTranslation"
   | "translating"
@@ -31,6 +32,7 @@ export type BatchRow = {
   path: string
   // The inspection ID is temporary. Only projectId may be opened in the editor.
   info?: ProjectInfo
+  subtitles?: BatchInspection["subtitles"]
   projectId?: string
   status: RowStatus
   track?: number
@@ -51,13 +53,16 @@ export type BatchRow = {
   previous?: Entry
   stage?: ProjectInfo["stage"]
 }
-type Batch = {
-  visible: boolean
-  rows: BatchRow[]
+type BatchOptions = {
   language: string
+  skipSubtitled: boolean
   sidecars: boolean
   target?: Target
   content: CaptionMode
+}
+type Batch = BatchOptions & {
+  visible: boolean
+  rows: BatchRow[]
   phase: "idle" | "checking" | "running" | "pausing" | "stopping"
   job?: { id: string; row: string; cancelling: boolean }
   paused: boolean
@@ -80,7 +85,7 @@ function restore() {
   try {
     const data = JSON.parse(localStorage.getItem(savedKey) ?? "null")
     if (Array.isArray(data?.entries) && data.entries.every((e: Entry) => typeof e?.path === "string")) {
-      return data as Pick<Batch, "language" | "sidecars" | "target" | "content"> & { entries: Entry[] }
+      return data as BatchOptions & { entries: Entry[] }
     }
   } catch {
     // Storage may be disabled in a private WebView.
@@ -100,6 +105,7 @@ export const useBatch = create<Batch>(() => ({
       previous,
     })) ?? [],
   language: saved && Object.hasOwn(languages, saved.language) ? saved.language : "auto",
+  skipSubtitled: saved?.skipSubtitled === true,
   sidecars: saved?.sidecars === true,
   target: validTarget(saved?.target),
   content: saved && Object.hasOwn(captionModes, saved.content) ? saved.content : "source",
@@ -136,29 +142,32 @@ function rowProgress(row: BatchRow) {
 export function summary(rows: BatchRow[]) {
   const ready = rows.filter((r) => r.status === "ready" || r.status === "queuedTranslation").length
   const checking = rows.filter((r) => r.status === "checking").length
+  const skipped = rows.filter((r) => r.status === "skipped").length
   const completed = rows.filter(finished).length
   const issues = rows.filter(needsAttention).length
   const current = rows.find(processing)
   const duration = rows.reduce((sum, r) => sum + (r.info?.media.durationMs ?? 0), 0)
-  const settled = rows.filter((r) => finished(r) || retryable(r)).length
+  const pending = ready + checking + (current ? 1 : 0)
   const fraction = current ? rowProgress(current) : 0
-  // A corrupt input skipped at inspection shouldn't move the progress bar.
-  const total = completed + ready + checking + (current ? 1 : 0)
+  // Skipped and unreadable files have no work to contribute to the progress bar.
+  const total = completed + pending
   return {
     ready,
     checking,
+    skipped,
     completed,
     issues,
     current,
     duration,
-    settled,
+    pending,
+    settled: rows.length - pending,
     progress: (completed + fraction) / (total || 1),
   }
 }
 
 function persist() {
   if (!native) return
-  const { rows, language, sidecars, target, content } = batch()
+  const { rows, language, skipSubtitled, sidecars, target, content } = batch()
   try {
     if (!rows.length) {
       localStorage.removeItem(savedKey)
@@ -194,18 +203,37 @@ function persist() {
           incomplete: !!translationError || status === "translating" || (status === "running" && !!target),
         },
     )
-    localStorage.setItem(savedKey, JSON.stringify({ language, sidecars, target, content, entries }))
+    localStorage.setItem(
+      savedKey,
+      JSON.stringify({ language, skipSubtitled, sidecars, target, content, entries }),
+    )
   } catch {
     setBatch({ notice: "无法保存队列，下次启动需重新添加文件。已出稿的项目不受影响。" })
   }
 }
 
-export function configure(values: Partial<Pick<Batch, "language" | "sidecars" | "target" | "content">>) {
+// Only reconsider staged inputs. A changed source, saved draft or failed job
+// keeps its own status even if a matching subtitle was found.
+function applySubtitleSetting(row: BatchRow, skip: boolean): BatchRow {
+  if (!row.info || row.previous) return row
+  const noAudio = row.track === undefined && !row.sample
+  if (row.status !== "ready" && row.status !== "skipped" && !(noAudio && row.status === "failed")) return row
+  if (skip && row.subtitles) return { ...row, status: "skipped", error: undefined }
+  if (noAudio) return { ...row, status: "failed", error: "没有音轨，无法识别人声" }
+  return row.status === "skipped" ? { ...row, status: "ready" } : row
+}
+
+export function configure(values: Partial<BatchOptions>) {
   if (batchBusy(batch())) return
   if ("target" in values && !!values.target !== !!batch().target) {
     values = { content: values.target ? "both" : "source", ...values }
   }
-  setBatch(values)
+  const { skipSubtitled } = values
+  if (skipSubtitled !== undefined && skipSubtitled !== batch().skipSubtitled) {
+    const rows = batch().rows.map((row) => applySubtitleSetting(row, skipSubtitled))
+    const paused = batch().paused && rows.some((r) => r.status === "ready" || r.status === "checking")
+    setBatch({ ...values, rows, paused })
+  } else setBatch(values)
   persist()
 }
 
@@ -277,6 +305,7 @@ async function inspect(id: string, retry = false) {
   try {
     const {
       info,
+      subtitles,
       existing: result,
       count,
       translated,
@@ -296,9 +325,11 @@ async function inspect(id: string, retry = false) {
     const old = same ? previous : undefined
     const track =
       info.media.tracks.find((t) => t.index === (old?.track ?? result?.track))?.index ?? info.track
-    const changes: Partial<BatchRow> = {
+    const changes: BatchRow = {
+      ...row,
       previous: undefined,
       info,
+      subtitles,
       projectId: result?.id,
       track: track ?? undefined,
       language: old?.language ?? row.language,
@@ -330,6 +361,7 @@ async function inspect(id: string, retry = false) {
       old &&
       !retry &&
       old.status !== "ready" &&
+      old.status !== "skipped" &&
       result &&
       ["failed", "cancelled", "silent"].includes(result.stage)
     ) {
@@ -341,10 +373,8 @@ async function inspect(id: string, retry = false) {
     }
     if (!retry && previous?.key && !same) {
       Object.assign(changes, { previous, status: "failed", error: "原文件已变化，请确认后重新排队" })
-    } else if (track == null) {
-      Object.assign(changes, { status: "failed", error: "没有音轨，无法识别人声" })
     }
-    patch(id, changes, false)
+    patch(id, applySubtitleSetting(changes, batch().skipSubtitled), false)
   } catch (e) {
     if (rowById(id)) patch(id, { status: "failed", error: errorText(e) }, false)
   }

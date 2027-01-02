@@ -116,6 +116,7 @@
   color: var(--quiet);
 }
 .batch-filter {
+  white-space: nowrap;
   gap: 7px;
   position: relative;
   color: var(--quiet);
@@ -607,7 +608,7 @@
     container: batch-options / size;
   }
 }
-@container batch-options (height < 515px) {
+@container batch-options (height < 548px) {
   .batch-options h2 {
     margin-bottom: 9px;
   }
@@ -629,7 +630,7 @@
     margin-block: 5px;
   }
 }
-@container batch-options (height < 421px) {
+@container batch-options (height < 455px) {
   .batch-option + p {
     display: none;
   }
@@ -640,7 +641,7 @@
     line-height: 1.5;
   }
 }
-@container batch-options (height < 358px) {
+@container batch-options (height < 392px) {
   .batch-save {
     display: none;
   }

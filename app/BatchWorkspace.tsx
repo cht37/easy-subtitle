@@ -26,6 +26,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SkipForward,
   Square,
   Trash2,
   Upload,
@@ -62,6 +63,7 @@ const filters = {
   all: "全部",
   pending: "待出稿",
   done: "已出稿",
+  skipped: "已跳过",
   issues: "需检查",
 }
 type Filter = keyof typeof filters
@@ -217,6 +219,7 @@ function FileStatus({ row, stopping }: { row: BatchRow; stopping: boolean }) {
   }
   const [Icon, text] = {
     ready: [CircleDashed, "等待中"],
+    skipped: [SkipForward, "已跳过"],
     queuedTranslation: [CircleDashed, "等待补译"],
     checking: [LoaderCircle, "检查中"],
     writing: [LoaderCircle, "保存中"],
@@ -234,6 +237,9 @@ function FileStatus({ row, stopping }: { row: BatchRow; stopping: boolean }) {
         <Icon size={15} className={Icon === LoaderCircle ? "spin" : ""} />
         {text}
       </span>
+      {status === "ready" && row.subtitles && (
+        <small>{row.subtitles === "embedded" ? "内封字幕" : "外挂字幕"}</small>
+      )}
       {!!count && (
         <small>
           {row.translated && row.translated < count ? row.translated + "/" : ""}
@@ -323,6 +329,12 @@ const FileRow = memo(function FileRow({
             </span>
           ) : status === "ready" ? (
             <FileSettings row={row} language={language} locked={locked} />
+          ) : status === "skipped" ? (
+            row.subtitles === "embedded" ? (
+              "检测到内封字幕轨"
+            ) : (
+              "检测到同名外挂字幕"
+            )
           ) : status === "checking" ? (
             "正在读取媒体信息"
           ) : status === "running" ? (
@@ -472,8 +484,8 @@ function BatchChoice<T extends string>({
 }
 
 function Inspector() {
-  const { rows, phase, language, sidecars, target, content, exporting, paused } = useBatch()
-  const { ready, checking, completed, current, issues } = summary(rows)
+  const { rows, phase, language, skipSubtitled, sidecars, target, content, exporting, paused } = useBatch()
+  const { ready, checking, skipped, completed, current, issues } = summary(rows)
   const mode = useStudio((s) => s.recognitionMode)
   const models = useStudio((s) => s.models)
   const busy = phase !== "idle" || exporting
@@ -531,6 +543,21 @@ function Inspector() {
               Whisper {profile.model} · {!models ? "检查中" : models.missingBytes ? "需下载" : "本机就绪"}
               {!busy && <ChevronRight size={13} />}
             </Button>
+            <label
+              className="batch-check batch-skip"
+              title="检查内封字幕轨和同目录的同名外挂字幕，不检测画面中的硬字幕"
+            >
+              <input
+                type="checkbox"
+                checked={skipSubtitled}
+                disabled={busy}
+                onChange={(e) => configure({ skipSubtitled: e.target.checked })}
+              />
+              <span>
+                <Check size={12} />
+              </span>
+              跳过已有字幕的影片
+            </label>
           </>
         )}
         <h2>字幕与保存</h2>
@@ -650,6 +677,8 @@ function Inspector() {
           >
             打开第一份稿件
           </Button>
+        ) : skipped > 0 && skipped === rows.length ? (
+          <p>如需识别这些影片，请取消勾选「跳过已有字幕的影片」。</p>
         ) : canRetry || canExport ? null : (
           <Button
             icon={phase === "checking" || checking ? LoaderCircle : Play}
@@ -710,7 +739,7 @@ export function BatchWorkspace() {
   const { rows, phase, language, paused, job, notice, exporting, content, target } = useBatch()
   const exportKind = content === "source" ? "原文" : content === "translation" ? "译文" : "双语"
   const returnTo = useStudio((s) => (s.project ? "返回编辑器" : "返回首页"))
-  const { duration, checking, completed, ready, issues, progress, current } = summary(rows)
+  const { duration, checking, completed, ready, pending, skipped, issues, progress, current } = summary(rows)
   const [filter, changeFilter] = useState<Filter>(rows.length ? position.filter : "all")
   const [clearing, confirmClear] = useConfirmation()
   const back = useRef<HTMLButtonElement>(null)
@@ -735,7 +764,8 @@ export function BatchWorkspace() {
   useEffect(() => {
     if (locked) confirmClear(false)
   }, [locked])
-  const counts = { all: rows.length, pending: ready + checking + (current ? 1 : 0), done: completed, issues }
+  const counts = { all: rows.length, pending, done: completed, skipped, issues }
+  const tabs = (Object.keys(filters) as Filter[]).filter((key) => key !== "skipped" || skipped > 0)
   const selected = counts[filter] ? filter : "all"
   useEffect(() => {
     if (selected !== filter) changeFilter(selected)
@@ -744,8 +774,9 @@ export function BatchWorkspace() {
     (row) =>
       selected === "all" ||
       (selected === "done" && finished(row)) ||
+      (selected === "skipped" && row.status === "skipped") ||
       (selected === "issues" && needsAttention(row)) ||
-      (selected === "pending" && !finished(row) && !retryable(row)),
+      (selected === "pending" && !finished(row) && !retryable(row) && row.status !== "skipped"),
   )
   // Only request thumbnails for the viewport and a small look-ahead.
   const files = useVirtualizer({
@@ -770,7 +801,9 @@ export function BatchWorkspace() {
     requestAnimationFrame(() => files.scrollToIndex(index, { align: "center" }))
   }
   const first = rows.find((r) => r.status === "ready")
-  const done = rows.length > 0 && !counts.pending
+  const done = rows.length > 0 && !pending
+  const allSkipped = rows.length > 0 && skipped === rows.length
+  const resultText = allSkipped ? "全部已跳过" : issues || skipped ? "处理结束" : "全部出稿"
   const stateText =
     phase === "stopping"
       ? "正在停止"
@@ -780,14 +813,12 @@ export function BatchWorkspace() {
           ? "检查本机模型"
           : current
             ? "正在处理第 " + (rows.indexOf(current) + 1) + " 个文件"
-            : paused
+            : paused && pending
               ? "已暂停"
               : checking
                 ? "正在检查文件"
                 : done
-                  ? issues
-                    ? "处理结束"
-                    : "全部出稿"
+                  ? resultText
                   : ready + " 个待识别"
   return (
     <main className="batch-main">
@@ -830,7 +861,7 @@ export function BatchWorkspace() {
                   文件队列
                 </h2>
               ) : (
-                (Object.keys(filters) as Filter[]).map((key) => (
+                tabs.map((key) => (
                   <button
                     key={key}
                     className="batch-filter"
@@ -932,10 +963,12 @@ export function BatchWorkspace() {
                       stateText
                     )}
                   </span>
-                  <span className="batch-tally">
-                    已出稿 {completed} / {rows.length}
-                    {!!issues && " · " + issues + " 项需检查"}
-                  </span>
+                  {!allSkipped && (
+                    <span className="batch-tally">
+                      已出稿 {completed} / {rows.length - skipped}
+                      {!!issues && " · " + issues + " 项需检查"}
+                    </span>
+                  )}
                   <div className="grow" />
                   {native && !!completed && !done && !locked && (
                     <Button
@@ -947,7 +980,7 @@ export function BatchWorkspace() {
                     </Button>
                   )}
                 </div>
-                <progress max={1} value={progress} aria-label="队列处理进度" />
+                {!allSkipped && <progress max={1} value={progress} aria-label="队列处理进度" />}
               </footer>
             )}
           </section>

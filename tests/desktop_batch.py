@@ -88,13 +88,58 @@ def verify_consent(pw, work):
         ui = page.locator
         ui(".home .batch-entry").click()
         expect(ui(".batch-state.failed")).to_have_count(1)
+        ui(".batch-skip").click()
         expect(ui(".batch-row").last).to_contain_text("原文件已变化")
+        ui(".batch-skip").click()
         expect(ui(".file-setting").first).to_have_text("英语")
         ui(".batch-row").last.get_by_role("button", name="重新排队").click()
         expect(ui(".batch-state.ready")).to_have_count(2)
         clear(page)
         assert not projects(work)
     print("PASS folder, compact layout, duplicates, priority, language, consent and recovery", flush=True)
+
+
+def verify_skip_subtitled(pw, work):
+    assets = app.ROOT / "assets"
+    embedded, external, plain = work / "第1集.mkv", work / "第2集.mp4", work / "第3集.mp4"
+    ff("-i", assets / "color.mp4", "-i", assets / "color.srt", "-map", "0", "-map", "1", "-c", "copy", embedded)
+    shutil.copyfile(assets / "iceland.mp4", external)
+    sidecar = external.with_suffix(".en.srt")
+    shutil.copyfile(assets / "iceland.srt", sidecar)
+    shutil.copyfile(assets / "color.mp4", plain)
+    with app.desktop(pw, work, missing=True) as (page, pid):
+        ui = page.locator
+        page.set_viewport_size({"width": 960, "height": 600})
+        app.import_file(page, pid, (embedded, external, plain))
+        expect(ui(".batch-state.ready")).to_have_count(3)
+        expect(ui(".batch-skip input")).not_to_be_checked()
+        ui(".batch-skip").click()
+        expect(ui(".batch-start")).to_contain_text("开始识别 · 1")
+        expect(ui(".batch-row[data-status=skipped] .file-detail")).to_have_text(["检测到内封字幕轨", "检测到同名外挂字幕"])
+        check_layout(page)
+        app.screenshot(page, "batch-skip")
+        ui(".batch-filter").filter(has_text="已跳过").click()
+        expect(ui(".batch-row")).to_have_count(2)
+        ui(".batch-skip").click()
+        expect(ui(".batch-state.ready")).to_have_count(3)
+        ui(".batch-skip").click()
+        ui(".batch-filter").filter(has_text="待出稿").click()
+        expect(ui(".batch-file strong")).to_have_text(plain.name)
+        ui(".batch-row-actions .icon").click()
+        page.get_by_role("menuitem", name="移出队列").click()
+        expect(ui(".batch-progress")).to_contain_text("全部已跳过")
+        expect(ui(".batch-start")).to_have_count(0)
+        assert not projects(work)
+    # A restored queue rechecks the files instead of trusting stale detections.
+    sidecar.unlink()
+    with app.desktop(pw, work, missing=True) as (page, _):
+        ui = page.locator
+        ui(".home .batch-entry").click()
+        expect(ui(".batch-skip input")).to_be_checked()
+        expect(ui(".batch-state.skipped")).to_have_count(1)
+        expect(ui(".batch-row[data-status=ready]")).to_contain_text(external.name)
+        assert not projects(work)
+    print("PASS optional skip for embedded and external subtitles, filters and restored queue", flush=True)
 
 
 def verify_long_queue(pw, work):
@@ -505,7 +550,7 @@ if __name__ == "__main__":
     if args.exe:
         app.EXE = args.exe.resolve(strict=True)
     with sync_playwright() as playwright:
-        cases = [verify_consent, verify_long_queue, verify_batch, verify_stop, verify_interruption]
+        cases = [verify_consent, verify_skip_subtitled, verify_long_queue, verify_batch, verify_stop, verify_interruption]
         if args.translation:
             cases.extend((verify_translation, verify_translation_close))
         for case in cases:

@@ -469,13 +469,14 @@ export async function startBatch(fillOnly = false) {
   }
   await runQueue(get().recognitionMode, () => void refresh(), fillOnly)
   if (!batch().visible) {
-    const { completed, issues } = summary(batch().rows)
+    const { completed, skipped, issues } = summary(batch().rows)
     notify(
       (fillOnly ? "批量补译" : target ? "识别并翻译" : "批量识别") +
         (batch().paused ? "已暂停" : "已结束") +
         " · " +
         completed +
         " 份稿件" +
+        (!fillOnly && skipped ? " · 已跳过 " + skipped + " 项" : "") +
         (issues ? " · " + issues + " 项需检查" : ""),
     )
   }

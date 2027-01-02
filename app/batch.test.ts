@@ -5,6 +5,7 @@ import {
   batch,
   canTranslate,
   configure,
+  editRow,
   exportRows,
   removeRows,
   runQueue,
@@ -69,6 +70,10 @@ function project(id: string, stage: Stage = "waiting", jobId: string | null = nu
 
 function ready(id: string): BatchRow {
   return { id, status: "ready", path: id + ".wav", track: 2, info: project(id).info }
+}
+
+function inspection(id: string, subtitles: BatchInspection["subtitles"] = null): BatchInspection {
+  return { info: project(id).info, subtitles, existing: null, count: null, translated: 0, missing: 0 }
 }
 
 function deferred<T>() {
@@ -317,6 +322,62 @@ describe("optional batch translation", () => {
 })
 
 describe("batch recognition", () => {
+  it("can skip every file without preparing models and restore per-file settings", async () => {
+    setBatch({ visible: true })
+    inspect
+      .mockResolvedValueOnce(inspection("film", "embedded"))
+      .mockResolvedValueOnce(inspection("clip", "sidecar"))
+    addPaths({ paths: ["film.mp4", "clip.mp4"], skipped: 0, folders: 0 })
+    await vi.waitFor(() => expect(summary(batch().rows).ready).toBe(2))
+    editRow(batch().rows[0].id, { language: "ja" })
+
+    configure({ skipSubtitled: true })
+    expect(batch().rows.map((r) => r.status)).toEqual(["skipped", "skipped"])
+    expect(summary(batch().rows)).toMatchObject({ skipped: 2, settled: 2, ready: 0, completed: 0, issues: 0 })
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1]).skipSubtitled).toBe(true)
+    await startBatch()
+    expect(models).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+
+    configure({ skipSubtitled: false })
+    expect(batch().rows).toMatchObject([{ status: "ready", language: "ja", track: 2 }, { status: "ready" }])
+    await startBatch()
+    expect(start.mock.calls.map(([id]) => id)).toEqual(["film", "clip"])
+  })
+
+  it("skips subtitled files added mid-run but keeps completed projects available", async () => {
+    setBatch({ rows: [ready("first")] })
+    configure({ skipSubtitled: true })
+    inspect
+      .mockResolvedValueOnce(inspection("film", "embedded"))
+      .mockResolvedValueOnce({
+        ...inspection("old", "sidecar"),
+        existing: project("old", "complete").info,
+        count: 1,
+      })
+      .mockResolvedValueOnce(inspection("next"))
+    const running = runQueue("fast", () => {})
+    addPaths({ paths: ["film.mp4", "old.mp4", "next.wav"], skipped: 0, folders: 0 })
+    await running
+    expect(open.mock.calls.map(([id]) => id)).toEqual(["first", "next"])
+    expect(batch().rows.map((r) => r.status)).toEqual(["done", "skipped", "existing", "done"])
+    expect(summary(batch().rows)).toMatchObject({ completed: 3, skipped: 1, progress: 1 })
+  })
+
+  it("restores the missing-audio warning when a subtitled video is no longer skipped", async () => {
+    const video = inspection("video", "embedded")
+    video.info.track = null
+    video.info.media.tracks = []
+    inspect.mockResolvedValueOnce(video)
+    configure({ skipSubtitled: true })
+    addPaths({ paths: ["video.mkv"], skipped: 0, folders: 0 })
+    await vi.waitFor(() => expect(batch().rows[0].status).toBe("skipped"))
+    configure({ skipSubtitled: false })
+    expect(batch().rows[0]).toMatchObject({ status: "failed", error: "没有音轨，无法识别人声" })
+    configure({ skipSubtitled: true })
+    expect(batch().rows[0].status).toBe("skipped")
+  })
+
   it("runs exactly one job, skips broken files, and respects file-specific language and track", async () => {
     const first = deferred<Project>()
     const observer = vi.fn()
@@ -353,10 +414,10 @@ describe("batch recognition", () => {
     addPaths({ paths: ["late.wav", "removed.wav", "late.wav"], skipped: 0, folders: 0 })
     expect(inspect).toHaveBeenCalledTimes(2)
     removeRows((r) => r.path === "removed.wav")
-    removed.resolve({ info: project("removed").info, existing: null, count: null, translated: 0, missing: 0 })
+    removed.resolve(inspection("removed"))
     await vi.waitFor(() => expect(api.releaseBatch).toHaveBeenCalledWith(["removed"]))
     expect(batch().phase).toBe("running")
-    late.resolve({ info: project("late").info, existing: null, count: null, translated: 0, missing: 0 })
+    late.resolve(inspection("late"))
     await running
     expect(start.mock.calls.map(([id]) => id)).toEqual(["first", "late"])
   })

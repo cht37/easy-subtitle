@@ -71,6 +71,7 @@ const browser = () => import("./browser")
 export type BatchPaths = { paths: string[]; folders: number; skipped: number }
 export type BatchInspection = {
   info: ProjectInfo
+  subtitles: "embedded" | "sidecar" | null
   existing: ProjectInfo | null
   count: number | null
   translated: number
